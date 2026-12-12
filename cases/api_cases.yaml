@@ -1,0 +1,113 @@
+# ==================================================
+# 一、GET 请求测试
+# ==================================================
+
+- id: get_user_1
+  name: 查询用户
+  method: GET
+  path: /users/1
+  headers:
+    Accept: application/json
+  expected_status: 200
+  expected_json:
+    id: 1
+    name: Leanne Graham
+
+
+- id: get_user_2
+  name: 查询第二个用户
+  method: GET
+  path: /users/2
+  headers:
+    Accept: application/json
+  expected_status: 200
+  expected_json:
+    id: 2
+
+
+- id: get_post_1
+  name: 查询文章
+  method: GET
+  path: /posts/1
+  expected_status: 200
+  expected_json:
+    id: 1
+    userId: 1
+
+
+- id: get_comment_1
+  name: 查询评论
+  method: GET
+  path: /comments/1
+  expected_status: 200
+  expected_json:
+    id: 1
+    postId: 1
+
+
+# ==================================================
+# 二、GET 请求参数测试
+# ==================================================
+
+- id: get_posts_by_user
+  name: 根据用户ID查询文章
+  method: GET
+  path: /posts
+  params:
+    userId: 1
+  expected_status: 200
+  expected_length: 10
+  expected_first_item:
+    userId: 1
+
+
+# ==================================================
+# 三、POST 请求测试
+# ==================================================
+
+- id: create_post
+  name: 创建文章
+  method: POST
+  path: /posts
+  headers:
+    Accept: application/json
+  json:
+    title: pytest自动化测试
+    body: 这是一个POST请求测试
+    userId: 1
+  expected_status: 201
+  expected_json:
+    title: pytest自动化测试
+    body: 这是一个POST请求测试
+    userId: 1
+
+
+# ==================================================
+# 四、PUT 请求测试
+# ==================================================
+
+- id: update_post
+  name: 修改文章
+  method: PUT
+  path: /posts/1
+  json:
+    id: 1
+    title: 修改后的文章
+    body: 这是修改后的内容
+    userId: 1
+  expected_status: 200
+  expected_json:
+    id: 1
+    title: 修改后的文章
+    body: 这是修改后的内容
+
+
+# ==================================================
+# 五、DELETE 请求测试
+# ==================================================
+
+- id: delete_post
+  name: 删除文章
+  method: DELETE
+  path: /posts/1
+  expected_status: 200

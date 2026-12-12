@@ -1,0 +1,27 @@
+name: 人员新增与查询
+
+steps:
+
+  # 第一步：新增人员
+  - id: add_person
+    name: 新增人员
+    method: POST
+    url: http://127.0.0.1:8080/api/person/add
+
+    json:
+      name: 自动化测试人员
+
+    expected_status: 200
+
+    # 从响应中提取人员ID
+    extract:
+      person_id: data.personId
+
+
+  # 第二步：查询人员
+  - id: get_person
+    name: 查询人员
+    method: GET
+    url: http://127.0.0.1:8080/api/person/${person_id}
+
+    expected_status: 200

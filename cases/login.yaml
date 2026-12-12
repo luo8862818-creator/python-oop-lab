@@ -1,0 +1,7 @@
+name: 查询人员
+
+method: GET
+path: /api/person/list
+
+headers:
+  Authorization: "Bearer ${token}"

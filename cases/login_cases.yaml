@@ -1,0 +1,31 @@
+scenario: 登录后查询人员
+
+steps:
+
+  # 第一步：登录
+  - id: login
+    name: 用户登录
+    method: POST
+    path: /login
+
+    json:
+      username: admin
+      password: "123456"
+
+    expected_status: 200
+
+    # 提取响应中的 Token
+    extract:
+      token: token
+
+
+  # 第二步：查询人员
+  - id: person_list
+    name: 查询人员列表
+    method: GET
+    path: /api/person/list
+
+    headers:
+      Authorization: "Bearer ${token}"
+
+    expected_status: 200

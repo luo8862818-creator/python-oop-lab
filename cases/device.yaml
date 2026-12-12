@@ -1,0 +1,22 @@
+- id: check_device
+  name: 检查设备数据
+  method: GET
+  path: /device/list
+
+  expected_status: 200
+
+  assertions:
+
+    # 设备名称包含 SC02
+    - field: data.name
+      operator: contains
+      expected: SC02
+
+    # 设备 MAC 不为空
+    - field: data.mac
+      operator: not_empty
+
+    # 设备列表长度为 3
+    - field: data.devices
+      operator: length
+      expected: 3
