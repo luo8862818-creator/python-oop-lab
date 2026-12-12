@@ -1,29 +1,72 @@
-scenario: 登录后查询人员
+scenario: 登录后查询人员信息
+
+# =================================
+# 测试数据
+# =================================
+
+test_data:
+
+  expected_person_count: 2
+
+  persons:
+    - name: "人员2"
+      sn: "9dd66d04-e2c8-4539-839d-1429e00501aa"
+
+    - name: "人员1"
+      sn: "0e713031-d61b-4965-ba29-a61a21214551"
+
+
+# =================================
+# 接口执行流程
+# =================================
 
 steps:
 
-  # 第一步：登录
+  # 第一步：用户登录
   - id: login
     name: 用户登录
+
     method: POST
     path: /login
 
     json:
-      username: admin
-      password: "123456"
+      username: "admin"
+      password: "admin123"
 
     expected_status: 200
 
-    # 提取响应中的 Token
     extract:
       token: token
 
 
-  # 第二步：查询人员
+  # 第二步：查询全部人员
   - id: person_list
-    name: 查询人员列表
+    name: 查询全部人员
+
     method: GET
-    path: /api/person/list
+    path: /health/api/v1/person-info-list
+
+    params:
+      page: 1
+      limit: 10000
+
+    headers:
+      Authorization: "Bearer ${token}"
+
+    expected_status: 200
+
+
+  # 第三步：根据 SN 查询人员
+  - id: person_by_sn
+    name: 根据SN查询人员
+
+    method: GET
+    path: /health/api/v1/person-info-list
+
+    params:
+      page: 1
+      limit: 10000
+      sn: "${sn}"
 
     headers:
       Authorization: "Bearer ${token}"

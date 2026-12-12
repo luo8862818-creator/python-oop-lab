@@ -136,3 +136,84 @@ def assert_json_length(response, field, expected):
     actual = get_json_field(response, field)
 
     assert_value(actual, "length", expected)
+
+
+
+
+
+# ==========================================
+# JSON 嵌套路径获取
+# ==========================================
+
+def get_json_path(data, path):
+
+    current = data
+
+    # 按照 . 分割路径
+    parts = path.split(".")
+
+    for part in parts:
+
+        # 当前是字典
+        if isinstance(current, dict):
+
+            if part not in current:
+                raise AssertionError(
+                    f"JSON 路径不存在：{path}，缺少字段：{part}"
+                )
+
+            current = current[part]
+
+        # 当前是列表
+        elif isinstance(current, list):
+
+            try:
+                index = int(part)
+            except ValueError:
+                raise AssertionError(
+                    f"列表下标必须是数字：{part}"
+                )
+
+            if index < 0 or index >= len(current):
+                raise AssertionError(
+                    f"列表下标越界：{part}，当前长度：{len(current)}"
+                )
+
+            current = current[index]
+
+        else:
+
+            raise AssertionError(
+                f"无法继续访问路径：{path}"
+            )
+
+    return current
+
+
+# ==========================================
+# JSON 嵌套字段值断言
+# ==========================================
+
+def assert_json_path_value(response, path, expected):
+
+    actual = get_json_path(response.json(), path)
+
+    assert actual == expected, (
+        f"JSON 字段错误：{path}，"
+        f"预期：{expected}，实际：{actual}"
+    )
+
+
+# ==========================================
+# JSON 嵌套字段类型断言
+# ==========================================
+
+def assert_json_path_type(response, path, expected_type):
+
+    actual = get_json_path(response.json(), path)
+
+    assert isinstance(actual, expected_type), (
+        f"JSON 字段类型错误：{path}，"
+        f"预期：{expected_type.__name__}，"
+        f"实际：{type(actual).__name__}"
+    )
