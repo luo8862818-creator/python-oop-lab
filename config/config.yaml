@@ -1,0 +1,14 @@
+# 默认使用的环境
+default_env: prod
+
+# 环境配置
+environments:
+
+  test:
+    base_url: https://jsonplaceholder.typicode.com
+
+  dev:
+    base_url: http://127.0.0.1:8080
+
+  prod:
+    base_url: http://192.168.2.52
