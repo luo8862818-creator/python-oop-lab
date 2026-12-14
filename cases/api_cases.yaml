@@ -9,9 +9,15 @@
   headers:
     Accept: application/json
   expected_status: 200
-  expected_json:
-    id: 1
-    name: Leanne Graham
+  assertions:
+
+    - field: id
+      operator: "=="
+      expected: 1
+
+    - field: name
+      operator: "=="
+      expected: "Leanne Graham"
 
 
 - id: get_user_2

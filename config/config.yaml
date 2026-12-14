@@ -1,5 +1,5 @@
 # 默认使用的环境
-default_env: prod
+default_env: test
 
 # 环境配置
 environments:

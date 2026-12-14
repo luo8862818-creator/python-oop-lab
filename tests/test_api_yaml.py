@@ -21,7 +21,11 @@ def load_cases():
 CASES = load_cases()
 
 
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize(
+    "case",
+    CASES,
+    ids=lambda case: case["id"]
+)
 def test_api(http_client, case):
 
     print(f"开始测试：{case['name']}")
