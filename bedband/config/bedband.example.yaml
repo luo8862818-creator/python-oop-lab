@@ -1,0 +1,179 @@
+project:
+  name: "BedBand MQTT Test"
+  version: "1.0"
+
+gateway:
+  usbmac: "4851FFFFFF01"
+
+devices:
+  include:
+    - "C4D10600002C"
+    - "C4D104000086"
+    - "C4D10400009E"
+    - "C4D106FFFF15"
+  exclude:
+    - "C4D10400007D"
+  require_all_devices: true
+
+# 复制为 bedband.yaml 后再填写。请勿将凭据写入示例文件。
+mqtt:
+  host: ''      # 服务器域名或 IP
+  port: 1883
+  username: ''  # 账号
+  password: ''  # 密码
+  keepalive: 60
+  qos: 0
+  tls: false
+  connect_timeout_seconds: 10
+  reconnect:
+    enabled: true
+    max_attempts: 5
+  topics:
+    broadcast:
+      enabled: true
+      topic: "VS/UPLINK/GE/BROADCAST/{USBMAC}"
+    connected_data:
+      enabled: true
+      topic: "VS/UPLINK/GE/CONNECT/DATA/{USBMAC}"
+    sleep_sync:
+      enabled: true
+      topic: "VS/UPLINK/GE/CONNECT/SYNC/DATA/{USBMAC}"
+    connect_response:
+      enabled: false
+      topic: "VS/UPLINK/GE/CONNECT/RSP/{USBMAC}"
+
+capture:
+  duration_seconds: 600
+  # 仅 --live-sleep 使用。命令行 --sleep-seconds 可覆盖本次监听秒数。
+  sleep_duration_seconds: 600
+  # miniapp 只监听。改成 enter 后，订阅确认后按回车向本轮目标各发一次历史同步请求。
+  sleep_trigger: miniapp
+  startup_wait_seconds: 5
+  wait_for_operator_trigger: true
+  # 睡眠同步任务最大等待时间
+  sleep_sync_timeout_seconds: 120
+
+broadcast_assertions:
+  enabled: true
+  require_all_devices_seen: true
+  min_messages_per_device: 1
+  # null 表示只统计，不作为失败条件
+  max_receive_gap_seconds: null
+  check_rssi: true
+  check_advertisement_format: true
+  check_product_code: true
+  expected_product_code: 4
+  # 只统计，协议参考值不作为验收线。
+  min_signal_quality: null
+  check_device_mac: true
+
+  state:
+    enabled: true
+    in_bed_codes:
+      - 2
+      - 3
+    out_of_bed_codes:
+      - 1
+    unknown_codes:
+      - 0
+    heavy_object_codes:
+      - 4
+    sleep_codes:
+      - 15
+    require_in_bed_state_seen: true
+    require_out_of_bed_state_seen: true
+    require_sleep_state_seen: false
+    check_state_transition: true
+
+  sleep_stage:
+    enabled: true
+    allowed_values:
+      - 0
+      - 1
+      - 2
+      - 3
+      - 4
+
+# 默认需要观察到算法结果。只看波形时可关闭在位和睡眠阶段检查。
+connected_data_assertions:
+  enabled: true
+  require_data_after_connection: true
+  require_all_target_devices: true
+  max_receive_gap_seconds: null
+  # 只统计，协议参考值不作为验收线。
+  min_signal_quality: null
+  allowed_sleep_stages: [0, 1, 2, 3, 4, 255]
+  ahi_byte_order: null  # 待确认后可设 big 或 little
+  check_bcg_packet_format: true
+  check_packet_length: true
+  check_in_bed_state: true
+  check_sleep_stage: true
+
+sleep_sync_assertions:
+  enabled: true
+  require_all_devices: true
+  min_completed_tasks_per_device: 1
+  expected_conn_result: 1
+  expected_data_type: "syncData"
+  task:
+    require_task_id: true
+    require_uuid4: true
+    check_task_id_consistency: true
+    group_by:
+      - "mac"
+      - "taskId"
+
+  pkg_seq:
+    enabled: true
+    expected_start: 1
+    check_continuous: true
+    check_missing: true
+    check_duplicate: true
+    check_arrival_order: true
+
+  is_end:
+    enabled: true
+    exactly_one_true: true
+    must_be_last: true
+    reject_data_after_end: true
+
+  sync_result:
+    normal: "normal"
+    completed: "complete"
+    failure_values:
+      - "ble_interrupt"
+      - "rtc_error"
+      - "sync_error"
+    require_complete: true
+
+  sync_data:
+    check_count_matches_array: true
+    require_nonempty_per_task: true
+    min_items_per_task: 1
+    allow_empty_packet: true
+    validate_hex: true
+
+  multi_device:
+    require_all_devices_completed: true
+    # 仅检查不同设备之间同步任务的时间交集。
+    require_overlapping_tasks: false
+
+# observe 记录时序，strict 将有证据的时序违规列为失败。
+sleep_lifecycle_assertions:
+  enabled: true
+  leave_bed_timeout_seconds: 30
+  sleep_notice_window_seconds: 10
+  post_notice_grace_seconds: 10
+  expected_sleep_status: 15
+  # 默认记录实际时间，不擅自引入时间误差阈值
+  max_observation_gap_seconds: null
+  timing_mode: "observe"
+
+report:
+  console: true
+  html: true
+  json: true
+  save_raw_mqtt: true
+  save_parsed_data: true
+  save_device_statistics: true
+  save_failure_details: true

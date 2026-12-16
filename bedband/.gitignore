@@ -1,0 +1,6 @@
+/config/bedband.yaml
+/.env
+/.deps/
+/.pytest_cache/
+/logs/
+/reports/

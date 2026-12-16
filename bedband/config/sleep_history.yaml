@@ -1,0 +1,5 @@
+# --live-sleep 与离线睡眠回归共用此配置，广播模式不加载。
+# false 时只按 MQTT 外层规则验收，历史帧不参与判定。
+sleep_sync_assertions:
+  history_frames:
+    enabled: true

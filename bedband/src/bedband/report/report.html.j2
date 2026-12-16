@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }}报告 · {{ result.gateway }} · {{ stamp(timing.started_at) }}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f8;color:#172f44;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1216px;margin:auto;padding:32px 28px}
+header,section,.metrics{border:1px solid #dce5eb;background:white;border-radius:16px;margin-bottom:18px;overflow:hidden}
+header{background:#102c43;color:white;border:none;padding:24px 30px}
+.brand,.head,summary,.split{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{color:#abcbdb;font-size:13px}
+.brand b{display:inline-flex;align-items:center;gap:10px;color:#8ae9da;letter-spacing:1px}
+button{cursor:pointer;font:inherit;color:#f5fbff;background:#ffffff10;border:1px solid #ffffff45;border-radius:7px;padding:5px 14px}
+button:hover{background:#ffffff25}
+h1,h2,p{margin:0}
+h1{font-size:29px;letter-spacing:1px;margin:12px 0}
+h2{font-size:18px;line-height:1.5}
+small,.note,footer{font-size:13px;color:#52697c}
+header small{color:#b1c9d8;display:block;margin-bottom:4px}
+.times,.metrics,.fields{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.times{border-top:1px solid #ffffff30;margin-top:10px;padding-top:16px;font-size:16px}
+.times>div,.fields>div{min-width:0;overflow-wrap:anywhere}
+.metrics{gap:0;padding:18px 0}
+.metrics>div{padding:0 24px;border-right:1px solid #e4ebf1}
+.metrics>div:last-child{border-right:none}
+.metrics strong{display:block;font-size:28px;font-weight:650;line-height:1.35}
+.metrics em{font-size:16px;font-style:normal;color:#607487}
+.good{--fg:#006f5e;--bg:#ddf7ef;--bar:#159b8b}
+.bad{--fg:#ad2837;--bg:#ffe6e8;--bar:#dd6571}
+.warn{--fg:#945109;--bg:#fff0ce;--bar:#e7a63d}
+.quiet{--fg:#526477;--bg:#e9eff5;--bar:#97acbd}
+.tag{display:inline-block;border-radius:6px;padding:3px 10px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--bg);color:var(--fg)}
+header .tag{font-size:15px;padding:5px 15px}
+.head{padding:19px 23px 15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}
+th,td{padding:14px 15px;border-top:1px solid #e7edf2}
+th{font-size:13px;color:#526579;background:#f7f9fb;font-weight:500}
+th:first-child,td:first-child{padding-left:23px}
+th:last-child,td:last-child{padding-right:23px}
+tr:hover td{background:#f9fcfd}
+td strong{font-size:16px}
+code{font:600 14px/1.5 Consolas,monospace;color:#173650}
+.track{display:inline-block;vertical-align:middle;width:76px;height:7px;background:#eaf0f4;border-radius:6px;margin-left:8px}
+.track i{display:block;height:100%;background:var(--bar);border-radius:inherit}
+.note{background:#f7f9fb;padding:12px 23px;border-top:1px solid #e7edf2}
+.alert{border-left:4px solid #d6942c}
+.alert .head{background:#fff9ea}
+details{border-top:1px solid #e4ebf0}
+summary{cursor:pointer;list-style:none;padding:15px 23px}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"展开 ＋";color:#23688c;font-size:13px}
+details[open] summary:after{content:"收起 −"}
+summary:hover{background:#f6fafb}
+.fields{grid-template-columns:repeat(3,minmax(0,1fr));background:#f6f9fb;padding:18px 23px}
+.fields small{display:block}
+.wide{grid-column:1/-1;overflow-wrap:anywhere}
+.issue{padding:9px 23px;background:#fff6f5;color:#952936;overflow-wrap:anywhere}
+footer{padding:4px 2px 18px;overflow-wrap:anywhere}
+@media(max-width:900px){
+main{padding:12px}header{padding:16px}.times,.metrics,.fields{grid-template-columns:1fr 1fr}.times{font-size:14px}
+.metrics{row-gap:16px}.metrics>div{padding:0 16px}.metrics strong{font-size:24px}
+.head,summary{padding:14px 16px}h1{font-size:22px}h2{font-size:17px}th,td{padding:11px}
+}
+@media screen and (max-width:760px){
+.sync thead{display:none}.sync,.sync tbody,.sync tr{display:block}
+.sync tr{border-top:1px solid #dce5eb;padding:10px 16px}
+.sync td{display:flex;justify-content:space-between;align-items:center;border:none;padding:3px 0;white-space:normal;text-align:right}
+.sync td:before{content:attr(data-title);margin-right:auto;padding-right:10px;color:#52697c;white-space:nowrap}
+}
+@media(max-width:530px){.times,.fields{grid-template-columns:1fr}.times{gap:9px}.times small{display:inline-block;width:80px}.brand span{display:none}}
+@page{size:A4 landscape;margin:10mm}
+@media print{
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{background:white;font-size:11px}main{padding:0;max-width:none}button,summary:after{display:none}
+header,section,.metrics,details{break-inside:avoid;overflow:visible;border-radius:8px;margin-bottom:10px}
+section.tasks{break-inside:auto}.scroll{overflow:visible}td,th{padding:8px 6px;white-space:normal}tr{break-inside:avoid}
+.fields{gap:7px}header,.head,.note,summary,.fields{padding:10px 14px}.times{font-size:13px}
+}
+</style>
+</head>
+<body>
+{% macro badge(s) -%}<span class="tag {{ color[s] }}">{{ status[s] }}</span>{%- endmacro %}
+<main>
+<header>
+  <div class="brand"><b><svg width="31" height="22" viewBox="0 0 31 22" aria-hidden="true"><path d="M1 12h6l4-9 6 16 4-10 3 3h6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>床带测试 · MQTT</b>
+    <span>网关　{{ result.gateway }}　 /　上海时间 UTC+8</span><button onclick="window.print()">打印 / 保存 PDF</button></div>
+  <div class="split"><h1>{{ title }}报告</h1><span class="tag {{ color[result.status] }}">整轮验收 · {{ status[result.status] }}</span></div>
+  <div class="times">
+    <div><small>测试开始</small>{{ stamp(timing.started_at) }}</div>
+    <div><small>测试结束</small>{{ stamp(timing.ended_at) }}</div>
+    <div><small>总时长</small>{{ duration(timing.ended_at - timing.started_at) }}</div>
+    <div><small>结束方式</small>{{ timing.stop_reason or '未记录' }}</div>
+  </div>
+</header>
+{% if timing.stop_reason == '手动停止' %}
+<section class="alert">
+  <div class="head"><h2>监听已提前停止</h2></div>
+  <p class="note">本报告仅包含停止前收到的数据。完整监听窗口未结束，已通过的单项仍会显示，整轮不判为通过。</p>
+</section>
+{% endif %}
+{% if result.get('sleep_trigger') == 'enter' %}
+<section>
+  <div class="head"><h2>回车下发历史同步</h2><small>从首次订阅确认到按回车时 · 上海时间</small></div>
+  {% for r in rows %}
+  {% set local = r.by_id.values()|selectattr('local_request','defined')|first %}
+  <p class="note"><code>{{ r.mac }}</code>　{% if local is defined %}{{ requested(local) }}　{{ '已提交' if local.local_request.submitted else local.local_request.get('error','提交中断') }}　同步包 {{ local.get('packets',0) }}<br>任务 ID　{{ local.taskId }}{% else %}未下发{% endif %}</p>
+  {% endfor %}
+  <p class="note">已提交表示 MQTT 客户端接受了请求。按设备和任务 ID 核对网关回包，其他任务不代替本轮请求。</p>
+</section>
+{% elif no_sync_messages %}
+<section class="alert">
+  <div class="head"><h2>订阅已确认，监听期间没有收到 MQTT 消息</h2></div>
+  <p class="note">设备筛选前已是 0 条，无法判断小程序是否发起了同步。脚本不会因离床自动发起同步。复测时，看到“订阅已确认”后就用小程序连接目标床带并触发历史睡眠同步（datasync），无需等到离床或倒计时结束。若仍为 0 条，请核对网关、订阅主题和权限。</p>
+</section>
+{% endif %}
+{% if missing_transitions %}
+<section class="alert">
+  <div class="head"><h2>{{ missing_transitions }} 条床带缺少在床与离床切换</h2></div>
+  <p class="note">请在同一轮监听内逐条核对下表。先确认在床（安静在位或体动），再起身，等终端显示无人（离床）。未知状态不算离床，倒计时结束后的变化不会计入本轮。</p>
+</section>
+{% endif %}
+{% if rows %}
+<div class="metrics">
+  <div><small>同步成功设备</small><strong style="color:#007766">{{ passed }} <em>/ {{ device_count }} 台</em></strong></div>
+  <div><small>未成功或未收到</small><strong style="color:#a34c19">{{ device_count - passed }} <em>台</em></strong></div>
+  <div><small>目标设备同步消息</small><strong>{{ packets }} <em>包</em></strong></div>
+  <div><small>同步数据条目</small><strong>{{ records }} <em>条</em></strong></div>
+</div>
+<section>
+  <div class="head"><h2>设备同步结果</h2><small>仅统计目标设备 · {{ device_count }} 台</small></div>
+  <div class="scroll"><table class="sync">
+    <thead><tr><th>设备 MAC</th><th>同步结果</th><th>下发 / 响应</th><th>完成 / 任务</th><th>收包量</th><th>条目</th><th>缺包</th><th>缺帧</th><th>首包至末次收包</th><th>跨度</th></tr></thead>
+    <tbody>{% for r in rows %}
+    <tr><td data-title="设备 MAC"><code>{{ r.mac }}</code></td><td data-title="同步结果"><span class="tag {{ r.color }}">{{ r.label }}</span></td>
+      <td data-title="下发 / 响应">{{ r.commands }} / {{ r.responses }}</td>
+      <td data-title="完成 / 任务">{{ r.sync.completed }} / {{ r.sync.tasks|length + r.pending|length }}</td>
+      <td data-title="收包量"><strong>{{ r.sync.packets }}</strong><span class="track {{ r.color }}"><i style="width:{{ 100 * r.sync.packets / max_packets }}%"></i></span></td>
+      <td data-title="条目">{{ r.records }}</td>
+      <td data-title="缺包">{{ r.sync.missing_count if r.sync.packets else '—' }}</td>
+      <td data-title="缺帧">{{ r.sync.missing_frames if r.sync.get('missing_frames') is not none else '—' }}</td>
+      <td data-title="首包至末次收包">{{ period(r.first,r.last) }}</td>
+      <td data-title="跨度">{{ duration(r.last-r.first) if r.first is not none else '—' }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% for r in rows if r.failed_response or r.pending %}
+  <p class="issue"><code>{{ r.mac }}</code>　{% if r.failed_response %}存在失败或异常响应。{% endif %}{% if r.pending %}有 {{ r.pending|length }} 个任务没有同步包。{% endif %}请核对下方任务详情，整轮验收仍按原配置判定。</p>
+  {% endfor %}
+  <p class="note">条目按 syncData 数组累计，含标志和重复包。缺包按 MQTT 包序号统计，缺帧按各任务的历史数据序号统计。未校验或无法统计时显示“—”。收包跨度包含多次任务之间的等待。</p>
+</section>
+{% endif %}
+{% if outside %}
+<section class="alert"><div class="head"><h2>目标列表外的设备</h2><small>以下交互未计入验收或上方统计</small></div>
+<div class="scroll"><table><thead><tr><th>设备 MAC</th><th>下发</th><th>响应</th><th>同步包</th><th>条目</th><th>首次至末次交互</th></tr></thead><tbody>
+{% for mac, x in outside.items() %}<tr><td><code>{{ mac }}</code></td><td>{{ x.connect_command if 'timing' in result else '未记录' }}</td><td>{{ x.connect_response }}</td><td>{{ x.sleep_sync }}</td><td>{{ x['items'] }}</td><td>{{ period(x.first_at,x.last_at) }}</td></tr>{% endfor %}
+</tbody></table></div><p class="note">仅列出观察到的消息数量，未对这些设备执行目标任务验收。请核对小程序所选设备与测试清单。</p></section>
+{% endif %}
+{% if rows %}
+<section class="tasks">
+<div class="head"><h2>同步任务详情</h2><small>按设备和任务 ID 核对 · 点击展开</small></div>
+{% for r in rows %}
+{% if r.live %}<p class="note"><code>{{ r.mac }}</code>　另收到 {{ r.live }} 条实时连接数据，单独统计。</p>{% endif %}
+{% for t in r.sync.tasks %}
+{% set e = r.by_id.get(t.taskId, {}) %}
+<details>
+<summary><code>{{ r.mac }}</code><span>任务 {{ loop.index }}　·　{{ t.packets }} 包　{{ t['items'] }} 个数组条目</span><span>{{ period(t.started_at,t.last_at) }}</span><span>任务结果　{{ badge(t.status) }}</span></summary>
+<div class="fields">
+<div class="wide"><small>任务 ID</small>{{ t.taskId or '缺失' }}</div>
+{% if t.get('history') %}
+<div><small>MQTT 包校验</small>{{ badge(t.mqtt_status) }}</div>
+<div><small>历史帧校验</small>{{ badge(t.history.status) }}</div>
+<div><small>有效帧数（不含开始和结束标志）</small>
+{% if 'actual' in t.history %}
+{% if t.history.expected is none %}结束帧未声明数量{% else %}期望 {{ t.history.expected }} 条{% endif %}，实际 {{ t.history.actual }} 条
+{% else %}—{% endif %}
+</div>
+{% endif %}
+<div class="wide"><small>请求同步的历史时间段 · 以连接指令为准</small>{{ requested(e) }}</div>
+<div><small>{{ '脚本提交' if e.get('local_request') else '后台下发' }}</small>{% for at in e.get('commands',[]) %}{{ stamp(at) }}<br>{% else %}未观察到{% endfor %}</div>
+<div><small>网关响应</small>{% for res in e.get('responses',[]) %}{{ stamp(res.at) }} · {{ response(res.result) }}<br>{% else %}未观察到{% endfor %}</div>
+<div><small>首包至末次收包耗时</small>{{ duration(t.last_at-t.started_at) }}</div>
+<div><small>首包</small>{{ stamp(t.started_at) }}</div><div><small>结束标记所在包</small>{{ stamp(t.ended_at) }}</div>
+<div><small>最后收到的包</small>{{ stamp(t.last_at) }} {{ t.get('last_result') or '' }}</div>
+<div><small>缺包序号</small>{{ t.missing or '未发现' }}</div><div><small>重复包序号</small>{{ t.duplicates or '未发现' }}</div><div><small>乱序位置</small>{{ t.backwards or '未发现' }}</div>
+<div class="wide"><small>实际到达顺序</small>{{ t.arrival|join(' → ') or '无有效序号' }}</div>
+</div>
+{% for error in t.errors %}<p class="issue">{{ error }}</p>{% endfor %}
+</details>
+{% endfor %}
+{% for e in r.pending %}
+<div class="issue"><code>{{ r.mac }}</code>　{{ e.taskId or '任务 ID 缺失' }}　未收到同步包
+<br>历史请求范围　{{ requested(e) }}　下发　{% for at in e.commands %}{{ stamp(at) }} {% else %}未观察到{% endfor %}　响应　{% for res in e.responses %}{{ stamp(res.at) }} {{ response(res.result) }} {% else %}未观察到{% endfor %}</div>
+{% endfor %}
+{% if not r.sync.tasks and not r.pending %}<p class="note"><code>{{ r.mac }}</code>　未观察到该设备的历史同步任务</p>{% endif %}
+{% endfor %}
+<p class="note">同步包按序号、数量、结束标记和结果等配置校验。未观察到指令或响应时，只能核实收到的数据包。历史请求范围无法证明每个时刻均有睡眠记录。</p>
+</section>
+{% endif %}
+{% for channel,label in [('broadcast','广播'),('connected_data','实时连接数据')] %}
+{% if channel in active %}
+<section><div class="head"><h2>{{ label }} · 设备统计</h2><small>共 {{ result.devices.values()|sum(attribute=channel+'.count') }} 条</small></div>
+<div class="scroll"><table><thead><tr><th>设备 MAC</th><th>结果</th><th>收到</th><th>首次至末次接收</th><th>最大间隔</th><th>在床</th><th>离床</th><th>未知</th><th>未知占比</th></tr></thead><tbody>
+{% for mac,d in result.devices.items() %}
+{% set part=d[channel] %}{% set st=part.states %}{% set total=st.values()|sum %}
+<tr><td><code>{{ mac }}</code></td><td>{{ badge(part.status) }}</td><td>{{ part.count }}</td><td>{{ period(part.first_at,part.last_at) }}</td><td>{{ duration(part.max_gap) }}</td>
+<td>{{ st.get('in_bed',0) }}</td><td>{{ st.get('out_of_bed',0) }}</td><td>{{ st.get('unknown',0) }}</td>
+<td>{{ '%.1f%%'|format(100 * st.get('unknown',0) / total) if total else '—' }}</td></tr>{% endfor %}
+</tbody></table></div><p class="note">未知占比按有在位码的帧统计。未设置间隔或质量阈值时，仅展示观测结果。</p>
+{% if channel == 'broadcast' %}
+<p class="note">模组协议 2.1.1 · Data[9] 低四位表示在位状态。睡眠带的 0x40 为未知，0x41 为无人，0x42 为安静在位，0x43 为体动，0x44 为重物，0x4F 为休眠通知。
+{% for mac,d in result.devices.items() if d.broadcast.get('presence_bytes') %}
+<br><code>{{ mac }}</code>　{% for byte,n in d.broadcast.presence_bytes.items() %}{{ byte }} × {{ n }}　{% endfor %}
+{% endfor %}</p>
+{% endif %}</section>
+{% endif %}
+{% endfor %}
+{% if 'lifecycle' in active %}
+<section><div class="head"><h2>休眠观察</h2><small>{{ '严格验收' if result.lifecycle_mode == 'strict' else '仅观察' }}</small></div>
+{% for mac,d in result.devices.items() %}<p class="note"><code>{{ mac }}</code>　首次离床 {{ stamp(d.lifecycle.first_leave_at) }}　休眠通知 {{ d.lifecycle.notices|length }} 次　{{ badge(d.lifecycle.status) }}</p>{% endfor %}</section>
+{% endif %}
+{% if result.failures or result.interruptions %}
+<section><div class="head"><h2>异常与未通过原因</h2></div>
+{% for entry in result.failures + result.interruptions %}
+<p class="issue">{{ entry.get('mac','') }}　{{ entry.reason }}</p>
+{% endfor %}</section>
+{% endif %}
+<section>
+<div class="head"><h2>采集信息</h2><small>网关 {{ result.gateway }}　·　上海时间 UTC+8</small></div>
+<div class="fields">
+<div><small>首次订阅确认</small>{{ stamp(timing.subscribed_at) }}</div>
+<div><small>订阅确认至结束</small>{{ duration(timing.ended_at-timing.subscribed_at) if timing.subscribed_at is not none else '未记录' }}</div>
+<div><small>计划监听</small>{{ duration(timing.planned_seconds) }}</div>
+<div><small>MQTT 消息 · 设备筛选前</small>{{ result.messages }} 条</div>
+<div><small>网络中断</small>{{ result.interruptions|length }} 次</div>
+<div><small>排除设备</small>{{ result.excluded|join('、') or '无' }}</div>
+</div>
+{% if result.get('channel_messages') %}
+<p class="note">各主题收到的 MQTT 消息（解析和设备筛选前，含保留消息）<br>
+{% for key, label in [('broadcast','广播'),('connect_command','连接指令'),('connect_response','网关响应'),('connected_data','实时数据'),('sleep_sync','历史同步')] if key in result.channel_messages %}
+{{ label }} {{ result.channel_messages[key] }} 条　{% endfor %}</p>
+{% endif %}
+{% if 'timing' not in result %}<p class="note">历史报告由原 JSON 补导，测试起止取运行编号时间与评估时间。旧日志未记录订阅确认和历史请求范围。</p>{% endif %}
+</section>
+<footer>运行编号　{{ result.run_id }}　·　设备标识与测试数据仅供授权人员查看</footer>
+</main>
+<script>
+let closed = [];
+window.addEventListener('beforeprint', () => {
+  closed = [...document.querySelectorAll('details:not([open])')];
+  closed.forEach(el => el.open = true);
+});
+window.addEventListener('afterprint', () => closed.forEach(el => el.open = false));
+</script>
+</body></html>
