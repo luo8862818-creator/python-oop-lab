@@ -1,0 +1,13 @@
+{
+  "taskId": "dfcaac3e-66a7-47b5-8361-5e95b4eb8857",
+  "usbmac": "4851FFFFFF01",
+  "action": "get",
+  "result": 1,
+  "model": "VS-GE03-01",
+  "version": "V1.0.19",
+  "sm02_filter_mask": ["c4d100000001"],
+  "sc02_filter_mask": ["485200000001"],
+  "filter_rssi": 90,
+  "mqtt_server": {"username": "sample-user", "password": "sample-password"},
+  "wifi_server": {"ssid": "test", "password": "sample-wifi"}
+}

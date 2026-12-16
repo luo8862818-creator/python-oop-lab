@@ -1,0 +1,39 @@
+# V1.6 未定义 RSSI 临界值与周期误差。以下阈值、容差和时窗是测试条件。
+- id: EFFECT-001
+  name: RSSI 收紧过滤后只保留强信号，放宽后弱信号重新出现
+  kind: rssi
+  rule: signed_at_least_negative_threshold
+  relaxed: 90
+  strict: 65
+  margin_db: 5
+  min_samples: 3
+  settle: 3
+  window: 12
+  offline:
+    strong_mac: "C4D10600002C"
+    weak_mac: "C4D10600009E"
+
+- id: EFFECT-002
+  name: 环境上报开启、关闭、再次开启
+  kind: switch
+  interval: 5
+  settle: 2
+  window: 17
+  min_samples: 3
+
+- id: EFFECT-003
+  name: 切换两个环境上报周期并检查实际到达间隔
+  kind: period
+  intervals: [5, 10]
+  tolerance_seconds: 1
+  min_samples: 4
+  settle: 2
+
+- id: EFFECT-004
+  name: 网关重启后多字段配置持久化
+  kind: reboot
+  override: {filter_rssi: 72, env_report_enable: 1, env_report_interval: 8}
+  probe_timeout: 2
+  probe_interval: 2
+  recovery_timeout: 90
+  min_outage_probes: 2

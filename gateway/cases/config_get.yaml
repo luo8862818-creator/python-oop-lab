@@ -1,0 +1,63 @@
+# 每个 "- id" 是一条独立的 pytest 用例。mock 选择离线报文，不代表真实网关行为。
+- id: GET-001
+  name: 查询网关配置
+  template: config_get
+  mock: success
+  assertions:
+    - {field: result, op: "==", value: 1}
+    - {field: action, op: "==", value: "get"}
+    - {field: model, op: not_empty}
+    - {field: wifi_server.ssid, op: type, value: str}
+
+- id: GET-002
+  name: 覆盖 taskId 并验证返回值
+  template: config_get
+  override:
+    taskId: "dfcaac3e-66a7-47b5-8361-5e95b4eb8857"
+  mock: success
+  assertions:
+    - {field: result, op: "==", value: 1}
+    - {field: taskId, op: "==", value: "dfcaac3e-66a7-47b5-8361-5e95b4eb8857"}
+
+- id: GET-003
+  name: 删除 taskId 后接收错误响应
+  template: config_get
+  delete: [taskId]
+  match: [usbmac]
+  mock: rejected
+  assertions:
+    - {field: request.taskId, op: exists, value: false}
+    - {field: result, op: "==", value: 0}
+
+- id: GET-004
+  name: action 错误地传入整数
+  template: config_get
+  override:
+    action: 123
+  mock: rejected
+  assertions:
+    - {field: request.action, op: type, value: int}
+    - {field: request.action, op: "==", value: 123}
+    - {field: result, op: "==", value: 0}
+
+- id: GET-005
+  name: 非法 MAC 原样下发
+  template: config_get
+  override:
+    usbmac: "ZZ-12"
+  match: [taskId]
+  mock: rejected
+  assertions:
+    - {field: request.usbmac, op: "==", value: "ZZ-12"}
+    - {field: usbmac, op: "==", value: "${usbmac}"}
+    - {field: result, op: "==", value: 0}
+
+- id: GET-006
+  name: action 显式传 null
+  template: config_get
+  override: {action: null}
+  mock: rejected
+  assertions:
+    - {field: request.action, op: exists, value: true}
+    - {field: request.action, op: "==", value: null}
+    - {field: result, op: "==", value: 0}

@@ -1,0 +1,106 @@
+- id: FLOW-001
+  name: 查询配置，提取型号与整数，间隔后重复查询
+  steps:
+    - publish: {as: first, template: config_get, mock: success}
+    - wait_response: {task: first}
+    - extract: {field: first.response.model, as: model}
+    - extract: {field: first.response.filter_rssi, as: rssi}
+    - wait: {seconds: 0.02}
+    - publish: {as: next_get, template: config_get, mock: success}
+    - wait_response: {task: next_get}
+    - assert:
+        - {field: next_get.response.model, op: "==", value: "${model}"}
+        - {field: next_get.response.filter_rssi, op: "==", value: "${rssi}"}
+
+- id: FLOW-002
+  name: 两个并发升级任务，等待指定进度并采集消息
+  steps:
+    - parallel:
+        - {as: bed, template: SM02, mock: ok, expect: success, timeout: 3}
+        - {as: tag, template: SC02, mock: ok, expect: success, timeout: 3}
+    - wait_response: {task: bed, where: {transferPercent: "30%"}, timeout: 2}
+    - collect_responses: {task: tag, seconds: 0.1}
+    - wait_response: {task: tag}
+    - wait_response: {task: bed}
+    - assert:
+        - {field: bed.progress.transferPercent, op: "==", value: "30%"}
+        - {field: tag.response.result, op: "==", value: "1"}
+
+- id: FLOW-003
+  name: MQTT 中断后恢复订阅，明确下发新的升级任务
+  steps:
+    - publish: {as: interrupted, template: SM02, mock: disconnect, expect: success, timeout: 3}
+    - wait_response: {task: interrupted, expect_status: ERROR}
+    - wait: {ready: 2}
+    - publish: {as: retry, template: SM02, mock: ok, expect: success, timeout: 3}
+    - wait_response: {task: retry}
+    - extract: {field: interrupted.request.taskId, as: previous}
+    - assert:
+        - {field: retry.request.taskId, op: "!=", value: "${previous}"}
+
+- id: FLOW-004
+  name: 超时后模拟人工确认，重新查询
+  steps:
+    - publish: {as: lost, template: config_get, mock: silence, timeout: 0.1}
+    - wait_response: {task: lost, expect_status: TIMEOUT}
+    - manual: {prompt: "请确认测试设备已恢复"}
+    - publish: {as: recovered, template: config_get, mock: success}
+    - wait_response: {task: recovered}
+    - assert:
+        - {field: recovered.response.result, op: "==", value: 1}
+
+- id: FLOW-005
+  name: 一条指令两台 SC02，第一台成功，第二台传输失败
+  steps:
+    - publish:
+        as: batch
+        template: SC02
+        group: true
+        timeout: 3
+        mock: mixed
+        expect: success
+        device_expect: {"485201000651": transfer_failure}
+    - wait_response: {task: batch}
+    - assert:
+        - {field: batch.response.4852FF000035.result, op: "==", value: "1"}
+        - {field: batch.response.485201000651.result, op: "==", value: "0"}
+        - {field: batch.verdict.business, op: "==", value: MIXED}
+
+- id: FLOW-006
+  name: 传输到 30% 后复用同一 taskId，保留归属不明报文
+  steps:
+    - publish: {as: original, template: SM02, mock: pause, expect: observe, timeout: 3}
+    - wait_response: {task: original, where: {transferPercent: "30%"}, timeout: 2}
+    - extract: {field: original.request.taskId, as: original_id}
+    - publish:
+        as: repeated
+        template: SM02
+        override: {taskId: "${original_id}"}
+        mock: bad_request
+        expect: observe
+        timeout: 3
+    - collect_responses: {task: repeated, seconds: 0.1}
+    - wait_response: {task: original, expect_status: UNVERIFIED}
+    - wait_response: {task: repeated, expect_status: UNVERIFIED}
+    - assert:
+        - {field: repeated.request.taskId, op: "==", value: "${original_id}"}
+
+- id: FLOW-007
+  name: 单指令一台缺终报，保留已完成设备的成功结果
+  steps:
+    - publish: {as: batch, template: SC02, group: true, mock: partial, expect: success, timeout: 1}
+    - wait_response: {task: batch, expect_status: TIMEOUT}
+    - assert:
+        - {field: batch.verdict.devices.4852FF000035.status, op: "==", value: PASS}
+        - {field: batch.verdict.devices.485201000651.status, op: "==", value: TIMEOUT}
+
+- id: FLOW-008
+  name: 连续三轮独立 CONFIG GET，每轮均等待并校验
+  steps:
+    - repeat:
+        count: 3
+        publish: {as: query, template: config_get, mock: success}
+    - extract: {field: query_1.request.taskId, as: first_id}
+    - assert:
+        - {field: query_3.request.taskId, op: "!=", value: "${first_id}"}
+        - {field: query_3.response.result, op: "==", value: 1}

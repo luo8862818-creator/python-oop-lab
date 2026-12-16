@@ -10,3 +10,11 @@ __pycache__/
 logs/
 
 reports
+
+# Local test settings and dependencies
+/bedband/config/bedband.yaml
+/bedband/.deps/
+/bedband/.env
+/gateway/config/gateway.yaml
+/gateway/.deps/
+.pytest_cache/

@@ -1,0 +1,41 @@
+# §3.1.9 采用 SM02 / SC02 示例的 uuid_type 字符串；仅 offline 段提供模拟地址。
+offline:
+  usbmac: "4851FFFFFF01"
+  absent_mac: "C4D1FFFFFFEE"
+  SM02: {mac: "C4D10600002C", url: "https://offline.invalid/SM02.bin"}
+  SC02:
+    mac: "4852FF000035"
+    macs: ["4852FF000035", "485201000651"]
+    url: "https://offline.invalid/SC02.bin"
+
+templates:
+  SM02:
+    topic: "VS/DOWNLINK/GE/OTA/${usbmac}"
+    response_topic: "VS/UPLINK/GE/OTA/RSP/${usbmac}"
+    timeout: 600
+    match: [taskId, usbmac]
+    payload:
+      taskId: "${taskId}"
+      usbmac: "${usbmac}"
+      target: SM02
+      device: [{mac: "${mac}"}]
+      uuid_type: "02"
+      service_uuid: "01102ec78a0e7390e111c20860270000"
+      notify_uuid: "02002ec78a0e7390e111c20860270000"
+      write_uuid: "01002ec78a0e7390e111c20860270000"
+      url: "${url}"
+  SC02:
+    topic: "VS/DOWNLINK/GE/OTA/${usbmac}"
+    response_topic: "VS/UPLINK/GE/OTA/RSP/${usbmac}"
+    timeout: 600
+    match: [taskId, usbmac]
+    payload:
+      taskId: "${taskId}"
+      usbmac: "${usbmac}"
+      target: SC02
+      device: [{mac: "${mac}"}]
+      uuid_type: "01"
+      service_uuid: "FEB3"
+      notify_uuid: "FED8"
+      write_uuid: "FED7"
+      url: "${url}"

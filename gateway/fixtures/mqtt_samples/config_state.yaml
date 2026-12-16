@@ -1,0 +1,11 @@
+# 在 V1.6 GET 样本基础上补充可变初始状态，仅离线使用。
+scan_report_time: 1
+conn_queue_timeout: 3
+auto_reset_time: 4
+env_report_enable: 1
+env_report_interval: 10
+net_log_enable: 0
+net_log_level: 2
+scan_after_conn_enable: 0
+scan_duty_after_conn: 20
+auto_reboot_enable: 1

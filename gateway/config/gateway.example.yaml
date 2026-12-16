@@ -1,0 +1,33 @@
+gateway:
+  usbmac: "4851FFFFFF01"  # 替换为测试网关
+  mac: ""  # 仅 CONNECT 使用，填写测试外设 MAC
+
+mqtt:
+  host: "${MQTT_HOST}"
+  username: "${MQTT_USERNAME}"
+  password: "${MQTT_PASSWORD}"
+  port: 1883
+  tls: false
+  keepalive: 60
+  qos: 1
+  connect_timeout_seconds: 10
+  subscribe_timeout_seconds: 10
+  publish_timeout_seconds: 10
+
+response_timeout_seconds: 10
+
+# RSSI 实机观测需要两台持续广播且符合当前掩码的设备。
+effects:
+  strong_mac: ""
+  weak_mac: ""
+
+# 仅显式实机 OTA 使用。按选定用例填写，空值不允许升级。
+ota:
+  absent_mac: ""  # OTA-001/009 使用，须确认测试环境内不存在
+  SM02:
+    mac: ""
+    url: ""
+  SC02:
+    mac: ""
+    macs: []  # 仅 OTA-012 组升级使用，单独填写 2～5 台已确认的同型号设备
+    url: ""

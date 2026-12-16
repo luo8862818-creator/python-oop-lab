@@ -1,0 +1,40 @@
+# 以下地址只用于离线。实机复用下方模板，地址由 gateway.yaml 提供。
+usbmac: "4851FFFFFF01"
+mac: "C4D1045A0000"  # 离线外设
+
+templates:
+  connect_sm02:
+    topic: "VS/DOWNLINK/GE/CONNECT/${usbmac}"
+    response_topic: "VS/UPLINK/GE/CONNECT/RSP/${usbmac}"
+    timeout: 30
+    match: [taskId]
+    payload:
+      taskId: "${taskId}"
+      type: cmd
+      data:
+        action: bcgstart
+        usbmac: "${usbmac}"
+        mac: "${mac}"
+        dev_type: 2
+        uuid_type: 2
+        service_uuid: "b75c49d204a34071a0b5358501008307"
+        write_uuid: "b75c49d204a34071a0b5358502008307"
+        notify_uuid: "b75c49d204a34071a0b5358503008307"
+  config_get:
+    topic: "VS/DOWNLINK/GE/CONFIG/${usbmac}"
+    response_topic: "VS/UPLINK/GE/CONFIG/RSP/${usbmac}"
+    timeout: 3
+    payload:
+      taskId: "${taskId}"
+      usbmac: "${usbmac}"
+      action: "get"
+    match: [taskId, usbmac]
+  config_set:
+    topic: "VS/DOWNLINK/GE/CONFIG/${usbmac}"
+    response_topic: "VS/UPLINK/GE/CONFIG/RSP/${usbmac}"
+    timeout: 3
+    payload:
+      taskId: "${taskId}"
+      usbmac: "${usbmac}"
+      action: "set"
+    match: [taskId, usbmac]

@@ -1,0 +1,111 @@
+# 指令按列表顺序执行。mock 只控制模拟报文，expect 独立声明验收条件。
+- id: OTA-001
+  name: 不存在的设备 MAC 升级失败
+  commands:
+    - template: SM02
+      override: {device: [{mac: "${absent_mac}"}]}
+      mock: offline_device
+      expect: device_failure
+
+- id: OTA-002
+  name: 非法 MAC 长度和字符
+  commands:
+    - template: SM02
+      override: {device: [{mac: "C4D1"}]}
+      mock: bad_request
+      expect: rejected
+    - template: SM02
+      override: {device: [{mac: "C4D10600002CFF"}]}
+      mock: bad_request
+      expect: rejected
+    - template: SM02
+      override: {device: [{mac: "C4D1060000ZZ"}]}
+      mock: bad_request
+      expect: rejected
+
+- id: OTA-003
+  name: 分别删除 OTA 必填字段
+  commands:
+    - {template: SM02, delete: [target], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [device], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [url], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [uuid_type], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [service_uuid], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [notify_uuid], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [write_uuid], mock: bad_request, expect: rejected}
+    - {template: SM02, delete: [usbmac], match: [taskId], mock: bad_request, expect: rejected}
+
+# 无 taskId 时必须独立运行，避免弱关联污染其它任务。
+- id: OTA-003-ID
+  name: 缺少 taskId，记录错误响应但不能确认归属
+  commands:
+    - {template: SM02, delete: [taskId], match: [usbmac], mock: bad_request, expect: rejected}
+
+- id: OTA-004
+  name: 传输中重复下发同一 taskId
+  flow: repeat
+  trigger: "30%"
+  commands:
+    - {template: SM02, mock: pause, expect: observe}
+    - {template: SM02, reuse_task_id: true, mock: bad_request, expect: observe}
+
+- id: OTA-005
+  name: 传输中同设备不同 taskId 重复升级
+  flow: repeat
+  trigger: "30%"
+  commands:
+    - {template: SM02, mock: pause, expect: observe}
+    - {template: SM02, mock: bad_request, expect: observe}
+
+- id: OTA-006
+  name: SM02 与 SC02 两个在途任务分别验收
+  flow: parallel
+  commands:
+    - {template: SM02, mock: ok, expect: success}
+    - {template: SC02, mock: ok, expect: success}
+
+- id: OTA-007
+  name: 固件地址无效后修正地址重新升级
+  commands:
+    - template: SM02
+      override: {url: "https://missing.invalid/not-found.bin"}
+      mock: download_error
+      expect: download_failure
+    - {template: SM02, mock: ok, expect: success}
+
+- id: OTA-008
+  name: 中断设备传输，恢复后重新升级
+  flow: interrupt
+  trigger: "30%"
+  commands:
+    - {template: SM02, mock: interrupted, expect: transfer_failure}
+    - {template: SM02, mock: ok, expect: success}
+
+- id: OTA-009
+  name: SM02 失败后 SC02 正常任务不受影响
+  commands:
+    - template: SM02
+      override: {device: [{mac: "${absent_mac}"}]}
+      mock: offline_device
+      expect: device_failure
+    - {template: SC02, mock: ok, expect: success}
+
+- id: OTA-010
+  name: SM02 正常升级并验证最终响应
+  commands:
+    - template: SM02
+      mock: ok
+      expect: success
+      assertions:
+        - {field: msgType, op: "==", value: result}
+        - {field: downloadPercent, op: "==", value: "100%"}
+        - {field: transferPercent, op: "==", value: "100%"}
+        - {field: result, op: "==", value: "1"}
+
+- id: OTA-012
+  name: 一条 OTA 指令升级多台 SC02，逐台验证
+  commands:
+    - template: SC02
+      group: true
+      mock: ok
+      expect: success

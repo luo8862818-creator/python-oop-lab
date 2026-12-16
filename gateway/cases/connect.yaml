@@ -1,0 +1,19 @@
+# 协议 V1.6。实机操作会改变外设连接状态，仅验收 CONNECT 响应。
+- id: CONNECT-001
+  name: 连接 SM02 并请求波形
+  template: connect_sm02
+  mock: {taskId: "${taskId}", usbmac: "${usbmac}", mac: "${mac}", action: bcgstart, result: 1}
+  assertions:
+    - {field: result, op: "==", value: 1}
+    - {field: action, op: "==", value: bcgstart}
+    - {field: usbmac, op: "==", value: "${usbmac}"}
+
+- id: CONNECT-002
+  name: 断开 SM02
+  template: connect_sm02
+  override: {data.action: bcgstop}
+  mock: {taskId: "${taskId}", usbmac: "${usbmac}", mac: "${mac}", action: bcgstop, result: 1}
+  assertions:
+    - {field: result, op: "==", value: 1}
+    - {field: action, op: "==", value: bcgstop}
+    - {field: usbmac, op: "==", value: "${usbmac}"}

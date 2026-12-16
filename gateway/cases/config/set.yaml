@@ -1,0 +1,120 @@
+# 每条独立执行：原始 GET → SET → 读回比对 → 必要时恢复 SET → 最终 GET。
+# expect 为 accepted / rejected / observe。模拟设备根据请求本身处理，不读取预期。
+- id: SET-001
+  name: 单独修改扫描 RSSI，保留其他字段
+  override: {filter_rssi: 75}
+  expect: accepted
+  assertions:
+    - {field: result, op: "==", value: 1}
+    - {field: request.filter_rssi, op: type, value: int}
+  verify:
+    - {field: filter_rssi, op: "==", value: 75}
+
+- id: SET-002
+  name: RSSI 合法下限
+  override: {filter_rssi: 0}
+  expect: accepted
+
+- id: SET-003
+  name: RSSI 合法上限
+  override: {filter_rssi: 100}
+  expect: accepted
+
+- id: SET-004
+  name: RSSI 小于零
+  override: {filter_rssi: -1}
+  expect: rejected
+
+- id: SET-005
+  name: RSSI 大于一百
+  override: {filter_rssi: 101}
+  expect: rejected
+
+- id: SET-006
+  name: RSSI 为字符串数字
+  override: {filter_rssi: "80"}
+  expect: rejected
+
+- id: SET-007
+  name: 环境上报开关错误地传入布尔值
+  override: {env_report_enable: true}
+  expect: rejected
+
+- id: SET-008
+  name: 日志等级超出上限
+  override: {net_log_level: 4}
+  expect: rejected
+
+- id: SET-009
+  name: 扫描占空比小于下限
+  override: {scan_duty_after_conn: 0}
+  expect: rejected
+
+- id: SET-010
+  name: 扫描占空比大于上限
+  override: {scan_duty_after_conn: 51}
+  expect: rejected
+
+- id: SET-011
+  name: 删除唯一配置字段，SET 不带参数
+  override: {filter_rssi: 75}
+  delete: [filter_rssi]
+  expect: rejected
+  assertions:
+    - {field: request.filter_rssi, op: exists, value: false}
+
+- id: SET-012
+  name: 缺少 action
+  override: {filter_rssi: 75}
+  delete: [action]
+  expect: rejected
+
+- id: SET-013
+  name: 缺少 usbmac，按路由主题与 taskId 接收错误响应
+  override: {filter_rssi: 75}
+  delete: [usbmac]
+  expect: rejected
+
+- id: SET-014
+  name: 缺少 taskId，仅记录错误响应与实际状态
+  override: {filter_rssi: 75}
+  delete: [taskId]
+  expect: observe
+
+- id: SET-015
+  name: 三字段组合设置及逐项回读
+  override: {filter_rssi: 65, env_report_enable: 0, net_log_level: 3}
+  expect: accepted
+  verify:
+    - {field: env_report_enable, op: "==", value: 0}
+    - {field: net_log_level, op: "==", value: 3}
+
+- id: SET-016
+  name: 连接后扫描开关与占空比组合
+  override: {scan_after_conn_enable: 1, scan_duty_after_conn: 50}
+  expect: accepted
+
+- id: SET-017
+  name: 合法 RSSI 与非法日志等级混合，观察是否部分生效
+  override: {filter_rssi: 70, net_log_level: 9}
+  expect: observe
+
+- id: SET-018
+  name: 日志开关为 null
+  override: {net_log_enable: null}
+  expect: rejected
+
+- id: SET-019
+  name: 非法环境上报开关
+  override: {env_report_enable: 2}
+  expect: rejected
+
+- id: SET-020
+  name: 开启网络日志并设置最低等级
+  override: {net_log_enable: 1, net_log_level: 0}
+  expect: accepted
+
+- id: SET-021
+  name: 扫描占空比合法下限
+  override: {scan_duty_after_conn: 1}
+  expect: accepted
