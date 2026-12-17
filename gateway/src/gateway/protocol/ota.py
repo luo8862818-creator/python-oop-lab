@@ -290,7 +290,10 @@ def evaluate(command, task):
     status, reason = "PASS", ""
     if expected == "observe" or "taskId" not in task.payload:
         status, reason = "UNVERIFIED", "重复请求策略未定义或缺少 taskId，保留报文待确认"
-    elif actual != expected and not (expected == "device_failure" and actual == "transfer_failure"):
+    elif expected == "device_failure" and actual == "transfer_failure":
+        if any(e["payload"].get("transferPercent") not in (None, "0%") for e in task.responses):
+            status, reason = "FAIL", "不存在的设备出现实际传输进度，停止后续升级并核对地址"
+    elif actual != expected:
         status, reason = "FAIL", f"预期 {expected}，实际 {actual}"
     return dict(status=status, reason=reason, outcome=actual,
                 business="SUCCESS" if actual == "success" else "FAILED")

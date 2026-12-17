@@ -6,7 +6,7 @@ import pytest
 
 from bedband.config_loader import EXAMPLE, load_config, sleep_only
 from bedband.mqtt.message_collector import Collector
-from bedband.report.html_report import render_html
+from bedband.report.summary import details
 from bedband.report.report_generator import console_text
 from bedband.validators.gateway import evaluate
 from conftest import packet
@@ -79,8 +79,8 @@ def test_complete_history(config):
     assert task["arrival"] == [1, 2] and task["items"] == 5
     assert task["history"]["expected"] == task["history"]["actual"] == 3
     assert sync["missing_frames"] == 0
-    html = render_html(result)
-    assert "MQTT 包校验" in html and "历史帧校验" in html and "期望 3 条，实际 3 条" in html
+    summary_text = details(result)
+    assert "MQTT 包校验" in summary_text and "历史帧校验" in summary_text and "期望 3 条，实际 3 条" in summary_text
     assert sync["completed"] == 1 and not result["failures"]
 
 
@@ -100,9 +100,9 @@ def test_intact_mqtt_missing_history_frame(config):
     assert history["status"] == task["status"] == sync["status"] == "FAIL"
     assert sync["completed"] == 0 and device["status"] == result["status"] == "FAIL"
     summary = "MQTT PASS，历史帧 FAIL，缺失 0001，期望 3 条，实际 2 条"
-    html = render_html(result)
-    assert 'data-title="缺包">0</td>' in html and 'data-title="缺帧">1</td>' in html
-    for report in (console_text(result), html):
+    summary_text = details(result)
+    assert "缺包 0，缺帧 1" in summary_text
+    for report in (console_text(result), summary_text):
         assert any(MAC in line and f"taskId={TASK}" in line and summary in line
                    for line in report.splitlines())
     assert evaluate(collector, now=10) == result
@@ -140,8 +140,8 @@ def test_legacy_report_without_history(config):
     sync = result["devices"][MAC]["sleep_sync"]
     task, = sync["tasks"]
     del sync["missing_frames"], task["mqtt_status"], task["history"]
-    html = render_html(result)
-    assert TASK in html and "历史帧校验" not in html and 'data-title="缺帧">—</td>' in html
+    summary_text = details(result)
+    assert TASK in summary_text and "历史帧校验" not in summary_text and "缺帧 —" in summary_text
 
 
 @pytest.mark.parametrize("changes", [

@@ -3,19 +3,28 @@ from time import monotonic
 
 from .console import detail, emit
 from .mqtt.executor import TransportError
+from .mqtt.session import WindowClosed
 from .protocol.ota import DEFAULT_REPEAT_QUIET_SECONDS, check_device, evaluate
 
 
-def trigger(session, task, field, value):
+IN_PROGRESS = frozenset(f"{n}%" for n in range(10, 100, 10))
+
+
+def trigger(session, task, field, value, notes=None):
     hit = session.wait_progress(task, field, value, task.deadline - task.start, where={"msgType": "progress"})
     if not hit or task.status != "WAITING" or task.final is not None:
         if task.status in ("TIMEOUT", "ERROR"):
             return dict(status=task.status, reason=task.reason)
-        return dict(status="UNVERIFIED", reason=f"未在任务结束前命中 {field}={value}，未追加操作")
+        expected = "进行中" if value == IN_PROGRESS else value
+        return dict(status="UNVERIFIED", reason=f"未在任务结束前命中 {field}={expected}，未追加操作")
     try:
         if any(hit.get(k) != task.payload[k] for k in ("taskId", "usbmac")):
             raise ValueError("任务号或网关不一致")
         check_device(task.payload, hit)
+        if notes is not None:
+            notes.append(dict(trigger=field, value=hit[field], taskId=hit["taskId"]))
+        if value == IN_PROGRESS and any(e["payload"].get(field) == "100%" for e in task.responses):
+            return dict(status="UNVERIFIED", reason=f"{field} 已结束，未追加操作")
     except ValueError as exc:
         reason = f"触发报文异常：{exc}，未追加操作"
         emit(reason + "。继续监听原任务，等待终报。")
@@ -37,10 +46,10 @@ def run_ota(session, row, commands, *, intervention=None, confirm=None):
                     business=next(iter(business)) if len(business) == 1 else "MIXED" if business else "UNKNOWN",
                     attempts=results, checks=checks, elapsed=monotonic() - start)
 
-    def publish(cmd):
+    def publish(cmd, during=None):
         if cmd["expect"] == "rejected":
             emit(f"参数异常测试，第 {len(tasks)+1} 条，预期直接拒绝。若出现进度，请先核实设备状态。")
-        task = session.publish(**cmd["request"], match=cmd["match"], timeout=cmd["timeout"],
+        task = session.publish(**cmd["request"], during=during, match=cmd["match"], timeout=cmd["timeout"],
                                response_macs=cmd.get("response_macs", ()),
                                final_match={"msgType": "result"})
         tasks.append(task)
@@ -61,7 +70,9 @@ def run_ota(session, row, commands, *, intervention=None, confirm=None):
                     result.update(status="UNVERIFIED", outcome="unattributed",
                                   reason="收到缺少 taskId 的失败终报，无法确认归属")
                     break
-        result.update(internal_id=task.internal_id, expected=commands[index]["expect"])
+        result.update(internal_id=task.internal_id, expected=commands[index]["expect"],
+                      taskId=task.payload.get("taskId"), target=task.payload.get("target"),
+                      started_at=task.started_at, elapsed=task.elapsed, response_count=len(task.responses))
         results.append(result)
         if result["status"] == "PASS":
             fields = ["taskId", "usbmac", "target", "msgType", "result"]
@@ -97,7 +108,7 @@ def run_ota(session, row, commands, *, intervention=None, confirm=None):
                 collect(1)
             else:
                 mark = session.mark()
-                second = publish(commands[1])
+                second = publish(commands[1], during=first)
                 if second.status == "ERROR":
                     return finish("ERROR", second.reason)
                 if first.match == second.match:
@@ -136,6 +147,8 @@ def run_ota(session, row, commands, *, intervention=None, confirm=None):
                 if not confirm(prompt):
                     break
                 result["confirmed"] = True
+    except WindowClosed as exc:
+        return finish("UNVERIFIED", str(exc))
     except TransportError as exc:
         return finish("ERROR", str(exc))
     for status in ("ERROR", "TIMEOUT", "FAIL", "UNVERIFIED"):

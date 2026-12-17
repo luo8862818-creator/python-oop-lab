@@ -1,11 +1,10 @@
 import json
 
 from gateway.protocol.config import run_get
-from gateway.report.report_generator import write_report
+from gateway.report.report_generator import export_report, write_report
 
 
 def test_duplicate_ota_explained_once(tmp_path):
-    from gateway.report.report_generator import render_html
     payload = dict(taskId="shared-id", target="SM02", device=[{"mac":"AABBCCDDEEFF"}])
     tasks = [dict(internal_id=k, topic="VS/DOWNLINK/GE/OTA/G", payload=payload,
                   submitted=True, started_at=at) for k, at in [("a", 1), ("b", 2)]]
@@ -13,9 +12,11 @@ def test_duplicate_ota_explained_once(tmp_path):
                    received_at=2, payload=dict(msgType="progress", transferPercent="30%")),
               dict(candidates=["a","b"], topic="VS/UPLINK/GE/OTA/RSP/G", kind="AMBIGUOUS",
                    received_at=5, payload=dict(msgType="result", result="0"))]
-    render_html(tmp_path, dict(case_id="OTA-004", status="UNVERIFIED", run_id="2026-12-17",
+    export_report(tmp_path, dict(case_id="OTA-004", status="UNVERIFIED", run_id="2026-12-17",
                                mode="LIVE", tasks=tasks), events)
-    page = (tmp_path / "report.html").read_text(encoding="utf8")
+    record, = [json.loads(p.read_text(encoding="utf8")) for p in tmp_path.glob("*-result.json")]
+    page = "\n".join((tmp_path / a["source"]).read_text(encoding="utf8")
+                     for a in record["attachments"] if a["type"] == "text/plain")
     assert "无法确定是哪次升级失败" in page and "3.00 秒后" in page
     assert page.index("固件传输 30%") < page.index("复用首次任务号")
     assert page.count("网关返回失败 · result=0") == 1
@@ -50,7 +51,9 @@ def test_report(tmp_path, executor, client, sample):
     client.reply = reply
     result = run_get(executor, sample["usbmac"], 2)
     path = write_report("GW-REPORT-001", result, executor, tmp_path)
-    for file in path.iterdir():
+    for file in path.rglob("*"):
+        if not file.is_file():
+            continue
         text = file.read_text(encoding="utf8")
         for secret in ("sample-user", "sample-password", "sample-wifi", "broken-secret"):
             assert secret not in text
@@ -60,7 +63,10 @@ def test_report(tmp_path, executor, client, sample):
     assert report["tasks"][0]["final"]["taskId"] == report["request"]["payload"]["taskId"]
     assert report["tasks"][0]["elapsed"] == 0
     assert [e["kind"] for e in events] == ["MALFORMED", "MATCHED"]
-    assert "<script>" not in (path / "report.html").read_text(encoding="utf8")
+    folder = path / "allure-results"
+    record, = [json.loads(p.read_text(encoding="utf8")) for p in folder.glob("*-result.json")]
+    assert record["status"] == "passed" and "descriptionHtml" not in record
+    assert all((folder / item["source"]).is_file() for item in record["attachments"])
     assert executor.tasks[0].final["wifi_server"]["password"] == "sample-wifi"
 
 
@@ -87,14 +93,53 @@ def test_effect_intervals_and_partial_write():
 
 
 def test_simple_report_pairs_interleaved_replies(tmp_path):
-    from gateway.report.report_generator import render_html
 
     tasks = [dict(internal_id=k, topic="VS/DOWNLINK/GE/CONFIG/AB", payload={"taskId": k},
                   submitted=True, started_at=100) for k in ("a", "b")]
     events = [dict(candidates=[k], topic="reply", kind="MATCHED", received_at=101,
                    payload={"filter_rssi": value}) for k, value in [("b", 75), ("a", 90)]]
-    render_html(tmp_path, dict(case_id="T", status="PASS", run_id="2026-12-16", tasks=tasks), events)
-    page = (tmp_path / "report.html").read_text(encoding="utf8")
-    assert page.index("RSSI = 90") < page.index("RSSI = 75")
-    assert page.count(">发送<") == page.count(">收到<") == 2
-    assert "internal_id" not in page and "步骤记录" not in page
+    export_report(tmp_path, dict(case_id="T", status="PASS", run_id="2026-12-16", tasks=tasks), events)
+    record, = [json.loads(p.read_text(encoding="utf8")) for p in tmp_path.glob("*-result.json")]
+    replies = [json.loads((tmp_path / s["attachments"][1]["source"]).read_text(encoding="utf8"))
+               for s in record["steps"]]
+    assert [row[0]["payload"]["filter_rssi"] for row in replies] == [90, 75]
+
+
+def test_statuses_and_redaction(tmp_path):
+    from bedband.report.allure_report import make_result, redact
+    for status, expected in (("PASS", "passed"), ("FAIL", "failed"), ("TIMEOUT", "failed"),
+                             ("ERROR", "broken"), ("BLOCKED", "skipped"), ("UNVERIFIED", "skipped")):
+        record = make_result("网关", "配置", "C01", "周期", status)
+        assert record.status == expected and record.statusDetails.message == status
+    clean = redact({"values": [{"Authorization": "private-auth", "password": "private-pwd"}],
+                    "url": "https://user:private-key@host/a.bin?signature=private-url",
+                    "reason": "token=private-token"})
+    assert "private" not in json.dumps(clean)
+
+
+def test_legacy_live_report_is_imported_once(tmp_path):
+    from gateway.report.report_generator import results_for
+    data = dict(case_id="C04", status="UNVERIFIED", tasks=[], mode="LIVE", run_id="legacy")
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(data), encoding="utf8")
+    folder = results_for(path, data)
+    assert results_for(path, data) == folder
+    assert len(list(folder.glob("*-result.json"))) == 1
+    assert json.loads(path.read_text(encoding="utf8")) == data
+
+
+def test_pytest_result_mapping_preserves_offline_assertions(tmp_path):
+    from bedband.report.allure_report import make_result
+    from bedband.report.pytest_plugin import ReportBridge
+    from allure_commons.model2 import TestResult
+    bridge = ReportBridge(tmp_path)
+    for live, status, pytest_status, expected in (
+            (False, "FAIL", "passed", "passed"), (True, "ERROR", "failed", "broken"),
+            (True, "PASS", "broken", "broken"), (True, "UNVERIFIED", "skipped", "skipped")):
+        record = make_result("网关", "配置", "C01", "周期", status, live=live)
+        bridge.pending = record
+        result = TestResult(status=pytest_status)
+        bridge.report_result(result)
+        assert result.status == expected and bridge.pending is None
+        assert result.name == "C01 · 周期"
+    assert not list(tmp_path.iterdir())

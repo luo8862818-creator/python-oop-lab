@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 from ..config_loader import ROOT
-from .html_report import stamp, write_html
+from ..time_utils import stamp
+from .allure_report import destination
+from .summary import export_report
 
 
 def console_text(result):
@@ -112,9 +114,10 @@ def write_report(result, config, directory=None):
     if options["save_failure_details"]:
         save("failures", result["failures"])
     json_path = save("report", result) if options["json"] else None
-    if options["html"]:
-        html_path = write_html(result, path / f"report_{result['run_id']}.html")
+    if options["allure"]:
+        directory, bridge = destination(path / "allure" / result["run_id"] / "allure-results", ROOT)
+        export_report(directory, result, bridge)
         if options["console"]:
-            print(f"HTML 报告 {html_path}")
-        return json_path or html_path
+            print(f"Allure 结果 {directory}")
+        return json_path or directory
     return json_path

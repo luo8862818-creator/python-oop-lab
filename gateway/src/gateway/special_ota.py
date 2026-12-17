@@ -1,8 +1,8 @@
 """复用现有 OTA 终报校验，跨指令场景只在命中指定阶段后继续。"""
 from .config_set import CheckFailed, ConfigSet
-from .ota_runner import run_ota, trigger
+from .ota_runner import IN_PROGRESS, run_ota, trigger
 from .protocol.ota import evaluate
-from .special_ble import connect, connection_result, subscribe_connect
+from .special_ble import WAVE, connect, connection_result, seen, subscribe_connect
 
 
 def run_upgrade(session, p, notes, confirm):
@@ -20,21 +20,24 @@ def run_upgrade(session, p, notes, confirm):
     session.subscribe(cmds[0]["request"]["response_topic"])
     if key == "O07":
         subscribe_connect(session, p)
+        session.subscribe(WAVE + p["usb"])
     if key == "O11":
         probe = ConfigSet(session, dict(id=key, name=key, expect="observe", override={}),
                           p["usb"], p["timeout"])
         original = probe.read("切换前 GET").get("mqtt_server")
-        if not isinstance(original, dict):
+        if not isinstance(original, dict) or not original:
             raise CheckFailed("原 Broker 无法核对，未开始升级", "BLOCKED")
 
-    def send(cmd):
-        return session.publish(**cmd["request"], match=cmd["match"], timeout=cmd["timeout"],
+    def send(cmd, during=None):
+        return session.publish(**cmd["request"], during=during, match=cmd["match"], timeout=cmd["timeout"],
                                final_match={"msgType": "result"})
 
     def finish(i, task):
         session.wait_response(task)
         out = evaluate(cmds[i], task)
-        notes.append(dict(index=i + 1, **out))
+        notes.append(dict(index=i + 1, internal_id=task.internal_id, taskId=task.payload.get("taskId"),
+                          expected=cmds[i]["expect"], started_at=task.started_at, elapsed=task.elapsed,
+                          response_count=len(task.responses), **out))
         return out
 
     if key == "O12" and not confirm("请先在固定 URL 提供兼容包 P，确认已记录 P/Q 哈希和版本"):
@@ -60,21 +63,20 @@ def run_upgrade(session, p, notes, confirm):
             notes.append("人工核实 P、Q 版本")
         return out
     field = "downloadPercent" if key in ("O04", "O11") else "transferPercent"
-    value = "100%" if key == "O11" else "30%"
-    stop = trigger(session, first, field, value)
+    value = "100%" if key == "O11" else IN_PROGRESS
+    stop = trigger(session, first, field, value, notes)
     if stop:
         return stop
-    if key == "O04" and any(e["payload"].get("downloadPercent") == "100%" for e in first.responses):
-        return dict(status="UNVERIFIED", reason="下载已经完成，未中断")
-    notes.append({field: value})
     if key == "O02":
-        second = send(cmds[1])
+        second = send(cmds[1], during=first)
         results = [finish(0, first), finish(1, second)]
+        notes.append(dict(stage="双设备任务", task_ids=[first.payload["taskId"], second.payload["taskId"]],
+                          devices=[p["a"], p["b"]], finals=[bool(first.final), bool(second.final)]))
         if results[0]["status"] == "PASS" and results[1].get("outcome") == "rejected":
             return dict(status="UNVERIFIED", reason="A 完成，B 被拒绝，请确认并发策略")
         return next((r for r in results if r["status"] != "PASS"), results[0])
     if key == "O07":
-        side = connect(session, p, p["a"], p["action"])
+        side = connect(session, p, p["a"], p["action"], during=first)
         out = finish(0, first)
         side_result = connection_result(session, side)
         notes.append(side_result)
@@ -82,28 +84,43 @@ def run_upgrade(session, p, notes, confirm):
             return out
         if not side_result["valid"]:
             return dict(status="UNVERIFIED", reason="未获得可核对的 CONNECT 响应，检查冲突任务记录")
-        return dict(status="UNVERIFIED", reason="已记录冲突响应，请复查蓝牙状态与冲突处理策略")
+        topic = WAVE + p["usb"]
+        waves = session.observe(topic, 0, p["timeout"])
+        notes.append(dict(stage="升级结束后的连接状态", action=p["action"], wave=seen(waves, topic, p["a"])))
+        return dict(status="UNVERIFIED", reason="已记录冲突响应及升级后波形，请复查蓝牙状态与冲突处理策略")
     if key == "O11":
-        if not confirm("现在人工切换测试 Broker 并在两端抓取终报，完成后恢复原配置"):
-            return dict(status="UNVERIFIED", restore="FAILED", reason="请检查并恢复原 Broker")
         try:
+            if not confirm("现在人工切换测试 Broker 并在两端抓取终报，完成后恢复原配置"):
+                return dict(status="UNVERIFIED", restore="FAILED", reason="请检查并恢复原 Broker")
             restored = probe.read("恢复后 GET").get("mqtt_server") == original
+        except (KeyboardInterrupt, EOFError):
+            return dict(status="ERROR", restore="FAILED", reason="切换期间人工中断，立即核对并恢复原 Broker")
         except CheckFailed:
             restored = False
         notes.append(dict(broker_restored=restored))
         if not restored:
             return dict(status="FAIL", restore="FAILED", reason="原 Broker 未恢复，请现场处理")
         if first.final:
-            finish(0, first)
+            outcome = finish(0, first)
+            if outcome["status"] in ("ERROR", "FAIL"):
+                return dict(outcome, restore="VERIFIED")
+        else:
+            notes.append("原 Broker 未观察到终报，需核对新 Broker")
         return dict(status="UNVERIFIED", restore="VERIFIED",
                     reason="需比对双方日志和实际版本，原会话无法验证另一端")
     if not confirm("现在中断网关 Wi-Fi，确认在下载完成之前断开"):
         raise CheckFailed("未确认下载中断", "UNVERIFIED")
+    reached_end = any(e["payload"].get("downloadPercent") == "100%" for e in first.responses)
+    notes.append(dict(stage="确认断网", last_progress=first.responses[-1]["payload"] if first.responses else None))
+    if reached_end:
+        return dict(status="UNVERIFIED", reason="确认断网前已观察到下载完成，请恢复网络并核实原任务，未重发")
     if not confirm("恢复 Wi-Fi，确认网关重新上线且旧任务已结束，允许重新升级"):
         raise CheckFailed("未确认恢复，未重发", "BLOCKED")
     initial = finish(0, first) if first.final else None
     if initial and not initial.get("outcome"):
         return initial
+    if initial and initial.get("outcome") == "success":
+        notes.append("原任务已完成，无法仅从终报区分续传与重新下载")
     if not initial:
         notes.append("首轮无终报，依赖现场确认旧任务已结束")
     session.connect()

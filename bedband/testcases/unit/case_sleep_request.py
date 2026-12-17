@@ -9,7 +9,7 @@ from bedband.config_loader import broadcast_only, load_config, sleep_only
 from bedband.mqtt.message_collector import Collector
 from bedband.mqtt.mqtt_client import capture
 from bedband.mqtt.sleep_request import publish_sleep_requests
-from bedband.report.html_report import render_html
+from bedband.report.summary import details
 from bedband.validators.gateway import evaluate
 from case_mqtt import StubBroker
 from conftest import packet
@@ -71,9 +71,9 @@ def test_enter_selected_targets(config, tmp_path, monkeypatch, echo):
         event, = r["devices"][mac]["connection_events"]
         assert len(event["commands"]) == len(event["requested_ranges"]) == 1
         assert len(event["echoes"]) == int(echo)
-    html = render_html(r)
-    assert "回车下发历史同步" in html and "同步成功" in html
-    assert "2026-12-15 13:51:03.250 – 2026-12-15 13:51:06.250" in html
+    summary_text = details(r)
+    assert "回车下发历史同步" in summary_text and "同步成功" in summary_text
+    assert "2026-12-15 13:51:03.250 – 2026-12-15 13:51:06.250" in summary_text
 
 
 @pytest.mark.parametrize("mode", ["miniapp", "broadcast", "full", "no_key"])
@@ -90,7 +90,7 @@ def test_no_unrequested_publish(config, tmp_path, mode):
             check_enter=lambda: mode != "no_key")
     assert not broker.sent and not c.requests
     if mode == "no_key":
-        assert "未下发" in render_html(evaluate(c))
+        assert "未下发" in details(evaluate(c))
 
 
 @pytest.mark.parametrize("rc", [0, 4])
@@ -109,7 +109,7 @@ def test_unrelated_task_cannot_pass(config, tmp_path, rc):
     c.receive(broker.topics["sleep_sync"], json.dumps(packet(config)))
     result = evaluate(c)
     assert result["status"] == "FAIL"
-    assert ("提交失败" if rc else "未收到本轮脚本请求") in render_html(result)
+    assert ("提交失败" if rc else "未收到本轮脚本请求") in details(result)
 
 
 def test_old_config_and_duration_override(config, tmp_path):
@@ -163,5 +163,5 @@ def test_interrupt_during_publish(config, tmp_path, monkeypatch):
     monkeypatch.setattr("time.time", lambda: 100 + broker.now)
     with pytest.raises(KeyboardInterrupt):
         capture(c, client=broker, clock=lambda: broker.now, check_enter=lambda: True)
-    html = render_html(evaluate(c))
-    assert "手动停止" in html and "提交中断" in html
+    summary_text = details(evaluate(c))
+    assert "手动停止" in summary_text and "提交中断" in summary_text

@@ -7,7 +7,7 @@ import pytest
 from bedband.config_loader import broadcast_only, sleep_only
 from bedband.mqtt.message_collector import Collector
 from bedband.mqtt.mqtt_client import capture, make_client
-from bedband.report.html_report import render_html
+from bedband.report.summary import details
 from bedband.report.report_generator import console_text
 from bedband.validators.gateway import evaluate
 from conftest import adv, packet
@@ -105,7 +105,7 @@ def test_broadcast_window(config, tmp_path, capsys, states, expected):
     assert f"目标广播 {len(states) * len(c.devices)} 条" in output
     result = evaluate(c)
     assert result["status"] == expected
-    assert ("未知状态不算离床" in render_html(result)) == (states == [2])
+    assert ("未知状态不算离床" in details(result)) == (states == [2])
     report = console_text(result)
     assert "广播" in report and "连接数据" not in report and "睡眠同步" not in report
     assert all(f["channel"] == "broadcast" for f in result["failures"])

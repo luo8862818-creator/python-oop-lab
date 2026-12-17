@@ -7,6 +7,7 @@ import pytest
 from case_config_set import Device, MAC
 from case_ota import stream
 from gateway import special, special_config
+from gateway.config_loader import ROOT
 from gateway.config_set import CheckFailed
 from gateway.mqtt.session import MqttSession
 from gateway.report.report_generator import write_report
@@ -56,8 +57,13 @@ def test_preflight(cfg, monkeypatch):
     special.execute(special.plan("O01", cfg), cfg)
 
 
+def report_offline(key, result, notes, session):
+    data = dict(result, observations=notes, mode="OFFLINE", name=special.CASES[key])
+    write_report(key, data, session.records((0, 0)), ROOT / "reports/special")
+
+
 @pytest.mark.parametrize("key", [k for k in special.CASES if k.startswith("O")])
-def test_ota(key, cfg, session, client, tmp_path, sample):
+def test_ota(key, cfg, session, client, sample):
     p = special.plan(key, cfg)
     p["action"] = "bcgstop"
     topic = "VS/UPLINK/GE/OTA/RSP/" + MAC
@@ -103,6 +109,7 @@ def test_ota(key, cfg, session, client, tmp_path, sample):
     client.reply = reply
     notes = []
     out = run_upgrade(session, p, notes, confirm)
+    report_offline(key, out, notes, session)
     assert out["status"] == ("UNVERIFIED" if key in ("O01", "O07", "O08", "O09", "O10", "O11", "O04")
                               else "PASS"), out
     assert len(calls) == len(p["cmds"]) + (key == "O07")
@@ -115,7 +122,6 @@ def test_ota(key, cfg, session, client, tmp_path, sample):
         assert calls[0]["target"] == "SM02" and calls[0]["url"].endswith("c.bin")
     if key == "O13":
         assert len(calls) == 4
-    write_report(key, dict(out, observations=notes), session.records((0, 0)), tmp_path)
 
 
 @pytest.mark.parametrize("key", [k for k in special.CASES if k.startswith("C")])
@@ -123,8 +129,9 @@ def test_settings(key, cfg, session, client, sample, monkeypatch, tmp_path):
     dev = Device(client, sample)
     state = dict(dev.state)
     monkeypatch.setattr(special_config, "save_backup", lambda *a: tmp_path)
-    monkeypatch.setattr(session, "observe", lambda *a: [dict(retained=False, dup=False, arrival=2,
-                        payload=dict(usbmac=MAC, device=[{"rssi": "-70"}]))])
+    monkeypatch.setattr(session, "observe", lambda *a: [
+        dict(retained=False, dup=False, arrival=t, payload=dict(usbmac=MAC, device=[{"rssi": "-70"}]))
+        for t in (2, 5)])
     if key in special_config.PERIOD:
         original = dev.reply
 
@@ -139,10 +146,12 @@ def test_settings(key, cfg, session, client, sample, monkeypatch, tmp_path):
         client.reply = reply
     notes = []
     out = special_config.run_config(session, special.plan(key, cfg), notes, lambda _: True)
+    report_offline(key, out, notes, session)
     assert out["status"] == ("PASS" if key in ("C05", "C06", "C07") else "UNVERIFIED"), out
     assert out["restore"] == "VERIFIED" and dev.state == state
     if key == "C06":
         assert dev.writes == 4
+        assert notes[0]["response_order"] == [1, 2, 3] and not notes[0]["missing"]
     if key in ("C04", "C08"):
         assert not dev.writes
     if key in special_config.PERIOD:
@@ -150,7 +159,7 @@ def test_settings(key, cfg, session, client, sample, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("key", [k for k in special.CASES if k.startswith("B")])
-def test_bedband(key, cfg, session, client, monkeypatch, tmp_path):
+def test_bedband(key, cfg, session, client, monkeypatch):
     if key == "B04":
         cfg["sleep_lookback_seconds"] = 300
     p = special.plan(key, cfg)
@@ -159,6 +168,9 @@ def test_bedband(key, cfg, session, client, monkeypatch, tmp_path):
         p["rules"]["capture"]["sleep_sync_timeout_seconds"] = 2
 
     def reply(wire):
+        if wire.get("action") == "get":
+            client.receive(dict(wire, result=1, scan_report_time=3), "VS/UPLINK/GE/CONFIG/RSP/" + MAC)
+            return
         calls.append(wire)
         data = wire["data"]
         mac = data["mac"]
@@ -195,15 +207,17 @@ def test_bedband(key, cfg, session, client, monkeypatch, tmp_path):
         result = run_ble(session, p, notes, confirm)
     except CheckFailed as exc:
         result = dict(status=exc.status, reason=str(exc))
+    report_offline(key, result, notes, session)
     assert result["status"] == "PASS", (notes, result)
     assert len(calls) == {"B01":12, "B03":4, "B06":4}.get(key, 2)
+    if key == "B01":
+        assert [n["stage"] for n in notes if n.get("wave")] == ["连续连接后", "重连后"]
     if key == "B03":
         assert [w["data"]["action"] for w in calls] == ["datasync", "bcgstop", "bcgstart", "datasync"]
     if key == "B04":
         assert calls[0]["data"] == calls[1]["data"] and calls[0]["taskId"] != calls[1]["taskId"]
         data = calls[0]["data"]
         assert data["end_timestamp"] - data["start_timestamp"] >= 300_000
-    write_report(key, dict(result, observations=notes), session.records((0, 0)), tmp_path)
 
 
 def test_menu_preflight_and_cancel(cfg, monkeypatch, capsys):
@@ -241,7 +255,7 @@ def test_broadcast_after_set(cfg, session, client, sample, monkeypatch, tmp_path
     before = dev.state.copy()
     monkeypatch.setattr(special_config, "save_backup", lambda *a: tmp_path)
     event = dict(retained=False, dup=False, arrival=1, payload=dict(usbmac=MAC, device=[{"rssi": "-86"}]))
-    monkeypatch.setattr(session, "observe", lambda *a: [event])
+    monkeypatch.setattr(session, "observe", lambda *a: [event, dict(event, arrival=4)])
     result = special_config.run_config(session, special.plan(key, cfg), [], lambda _: True)
     assert result["status"] == expected and dev.state == before
     assert result["restore"] == "VERIFIED"
@@ -332,3 +346,49 @@ def test_sync_without_middle_packet(cfg, session, client, mode, status):
     assert err.value.status == status and len(client.sent) == 1
     if mode == "one":
         assert notes[-1]["status"] == "PASS" and "单包" in str(err.value)
+
+
+@pytest.mark.parametrize("key,field", [("O02", "transferPercent"), ("O07", "transferPercent"),
+                                        ("O04", "downloadPercent")])
+def test_progress_can_skip_thirty(cfg, session, client, key, field):
+    from gateway.ota_runner import IN_PROGRESS, trigger
+    cmd = special.plan(key, cfg)["cmds"][0]
+    request = cmd["request"]
+    session.connect()
+    session.subscribe(request["response_topic"])
+
+    def reply(wire):
+        msg = stream(wire, "pause", MAC)[-1]
+        if field == "downloadPercent":
+            msg.pop("transferPercent")
+        msg[field] = "40%"
+        client.receive(msg, request["response_topic"])
+
+    client.reply = reply
+    task = session.publish(**request, match=cmd["match"], timeout=1, final_match={"msgType": "result"})
+    notes = []
+    assert trigger(session, task, field, IN_PROGRESS, notes) is None
+    assert notes[0]["value"] == "40%"
+
+
+def test_insufficient_interval_blocks_write(cfg, session, client, sample, monkeypatch, tmp_path):
+    dev = Device(client, sample)
+    monkeypatch.setattr(special_config, "save_backup", lambda *a: tmp_path)
+    monkeypatch.setattr(session, "observe", lambda *a: [
+        dict(retained=False, dup=False, arrival=1, payload=dict(usbmac=MAC))])
+    result = special_config.run_config(session, special.plan("C03", cfg), [], lambda _: True)
+    assert result["status"] == "BLOCKED" and dev.writes == 0
+
+
+def test_absent_device_progress_blocks_real_upgrade(cfg, session, client):
+    p = special.plan("O03a", cfg)
+    cmd = p["cmds"][0]
+
+    def reply(wire):
+        data = stream(wire, "offline_device", MAC)[-1]
+        client.receive(dict(data, transferPercent="30%"), cmd["request"]["response_topic"])
+
+    client.reply = reply
+    out = run_upgrade(session, p, [], lambda _: True)
+    assert out["status"] == "FAIL" and "实际传输" in out["reason"]
+    assert len(client.sent) == 1

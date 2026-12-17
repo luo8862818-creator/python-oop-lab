@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from time import time
 
 from . import config_set, effects
 from .config_loader import ROOT, load_config
@@ -53,13 +54,16 @@ def run_live(row, allowed):
         except (OSError, EOFError):
             return False
 
+    started = time()
     result = dict(mode="LIVE", status="UNVERIFIED", reason="执行中断", business="UNKNOWN")
     try:
         result = Workflow(session, live_config=config, allowed=allowed, manual=confirm).run(flow)
     finally:
         session.close()
+        result.update(started_at=started, gateway=config["gateway"]["usbmac"])
         path = write_report(row["id"], result, session.records((0, 0)), ROOT / "reports/live")
         detail(f"{result['status']} {result['reason']} · {path}")
+        detail(f'allure serve --host 127.0.0.1 "{path / "allure-results"}"')
     return int(result["status"] != "PASS")
 
 

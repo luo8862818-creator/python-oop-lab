@@ -8,6 +8,10 @@ from .executor import Executor, TransportError
 from .matcher import matches
 
 
+class WindowClosed(RuntimeError):
+    """前一任务已经结束，不再提交依赖该阶段的指令。"""
+
+
 class MqttSession:
     def __init__(self, settings, *, retry_delay=1, **options):
         self.engine = Executor(settings, **options)
@@ -89,9 +93,17 @@ class MqttSession:
             self._require_online()
             self.engine.subscribe(topic)
 
-    def publish(self, *args, **kwargs):
+    def publish(self, *args, during=None, **kwargs):
         with self._changed:
             self._require_online()
+            if during is not None:
+                self._check_task(during)
+                self.engine._expire()
+                if during.status != "WAITING" or during.final is not None:
+                    raise WindowClosed("前一任务已结束或超时，未追加操作")
+                if "/OTA/" in during.topic and any(
+                        e["payload"].get("transferPercent") == "100%" for e in during.responses):
+                    raise WindowClosed("传输已经结束，未追加操作")
             task = self.engine.publish(*args, **kwargs)
             self._changed.notify_all()
             return task
@@ -110,14 +122,20 @@ class MqttSession:
         """匹配已到达或未来的中间报文，局部超时不结束整个任务。"""
         end = monotonic() + positive(timeout, "timeout")
         expected = dict(where or {})
-        expected[field] = value
+        # 仅由专项脚本提供一组允许值，YAML 的单值仍按类型精确匹配。
+        if not isinstance(value, frozenset):
+            expected[field] = value
         with self._changed:
             self._check_task(task)
             index = 0
             while True:
                 while index < len(task.responses):
-                    data = task.responses[index]["payload"]
+                    event = task.responses[index]
+                    data = event["payload"]
                     index += 1
+                    if isinstance(value, frozenset) and (event["dup"] or not isinstance(data.get(field), str)
+                                                         or data[field] not in value):
+                        continue
                     if data is not task.final and data.get("msgType") != "result" and matches(data, expected):
                         return data
                 remaining = end - monotonic()

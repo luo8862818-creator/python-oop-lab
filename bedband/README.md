@@ -26,30 +26,30 @@ capture:
 
 ## 提前停止监听
 
-在运行监听的终端按一次 **Ctrl+C**，等待打印报告路径后再关闭终端。两个终端分别监听时，分别停止。默认保留 HTML 和 JSON，结束方式显示“手动停止”。即使最后看到 Pytest 的 `KeyboardInterrupt`，也可以打开上方已保存的报告。直接关窗口、强制结束进程或写入时反复中断可能丢失报告。
+在运行监听的终端按一次 **Ctrl+C**，等待打印报告路径后再关闭终端。两个终端分别监听时，分别停止。默认保留 Allure 结果和 JSON，结束方式显示“手动停止”。即使最后看到 Pytest 的 `KeyboardInterrupt`，也可以打开上方已保存的报告。直接关窗口、强制结束进程或写入时反复中断可能丢失报告。
 
 提前停止时保留已完成的任务结果。缺少必测数据或有错误时整轮仍可能失败，原本能通过的整轮标为“未验证”。正式验收请让倒计时自然结束。
 
-## 查看 HTML 报告
+## 查看 Allure 报告
 
-真实采集结束后，终端会显示 `bedband/reports/report_<运行编号>.html` 路径。用浏览器直接打开即可，无需联网。点击任务行查看详细信息，打印或另存为 PDF 时会自动展开任务。可用以下命令打开最新报告。
+使用项目虚拟环境安装依赖。查看时需要 [Allure 2 CLI（Windows）](https://allurereport.org/docs/v2/install-for-windows/) 和 Java。将 Allure 的 bin 目录加入 PATH，重新打开终端。没有 CLI 时仍可保存采集结果。
 
-```powershell
-Get-ChildItem bedband/reports/report_*.html | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Invoke-Item
-```
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r bedband/requirements.txt
+.\.venv\Scripts\python.exe bedband/reports.py --latest
+.\.venv\Scripts\python.exe bedband/reports.py --history
+~~~
 
-- 报告和日志的文件名使用上海时间（Asia/Shanghai，UTC+8），例如 `report_2026-12-15_13-33-19.742430.html`。小数部分为微秒，用于区分同一秒开始的采集。旧文件名末尾的 `Z` 表示 UTC，仍可离线补导。
-- 测试开始时间取创建采集器的时刻，可能包含等待操作员确认的时间。采集信息另列第一次订阅确认、计划监听时长和确认至结束的时间。重连不重置计时。按 Ctrl+C 正常中断会保留报告并标记手动停止，强制终止进程可能无法保存。
-- 在设备表查看各 MAC 的同步结果、下发与响应次数、完成任务数、包数、数据条目、收包范围及缺包数。展开任务可查看首包、结束标记包、末次收包、包序号、重复及乱序。无包的任务与明确失败的任务分开显示。
-- 历史请求范围取自脚本本地提交记录或监听到的 datasync 指令中的 `start_timestamp` 和 `end_timestamp`（毫秒）。缺少记录时显示未记录。请求和收包区间都不能证明实际入睡时长。
-- 整轮结果沿用配置的验收规则。首页将异常响应、部分完成和未回包单独标出。目标列表外的连接与同步只显示计数和时段，不参加验收；明确排除的设备不在该表展示。
-- `report.html` 独立控制 HTML 输出，旧配置未设置时沿用 `report.json` 的开关。已有环境若缺少 Jinja2，请执行 `python -m pip install -r bedband/requirements.txt`。
+后两行分别打开最新实机报告和历史列表。按 Ctrl+C 停止本地服务。pytest 默认在 bedband/reports/allure/ 下为每轮创建独立的时间目录和 allure-results。若指定 --alluredir 到其他位置，请用终端打印的 allure serve 命令查看。
 
-旧 JSON 可以离线补导为同名 HTML。程序只读取完整报告和对应的本地原始日志，不访问 MQTT。旧版起止时间取自运行编号和评估时刻。
+- 本地配置 report.allure 控制是否保存床带业务详情，默认启用。兼容旧的 report.html 配置，两者同时存在时优先使用 report.allure。关闭业务详情时 pytest 仍会记录基础用例结果。report.json 独立控制完整 JSON 的保存。
+- 在“采集摘要”中查看上海时间、终止原因和未完成任务。展开设备和同步任务可查看首尾时间、包序、重复、乱序、缺帧及请求区间。请求时间和收包区间均不能证明实际入睡时长。
+- 报告按已启用的检查项生成，包含设备标识和采集统计，仅供内部使用。原始 MQTT 日志单独保存在本地。
+- 可从完整的旧 JSON 补导，原文件不变。旧文件名末尾的 Z 代表 UTC。补导时若发现对应原始日志，可据此恢复目标列表外的设备计数。
 
-```powershell
-python bedband/export_html.py bedband/reports/report_20261215T050505_944212Z.json
-```
+~~~powershell
+.\.venv\Scripts\python.exe bedband/reports.py --import-json bedband/reports/report_20261215T050505_944212Z.json
+~~~
 
 ## 查看连接指令、响应和历史睡眠同步
 
@@ -63,7 +63,7 @@ python -m pytest -vs -c bedband/pytest.ini bedband/testcases/integration --live-
 
 `--live-sleep` 默认加载 [历史帧校验配置](config/sleep_history.yaml)。将其中的 `sleep_sync_assertions.history_frames.enabled` 设为 `false` 可只验收外层。广播模式不读取该文件。
 
-在 HTML 的“同步任务详情”展开对应 MAC 和任务 ID，分别查看 MQTT 包校验和历史帧校验。每包的 `syncDataCnt` 包含开始和结束标志，有效帧数排除这两个标志。即使包齐且尾包为 `complete`，启用内层校验后，缺帧、重复、乱序、数量不符或无法识别的历史帧都会使任务失败。例如“MQTT PASS，历史帧 FAIL，缺失 0001，期望 3 条，实际 2 条”。JSON 任务中的 `mqtt_status` 和 `history` 分别保存两层结果。
+在 Allure 的“睡眠同步”步骤展开对应 MAC 和任务 ID，分别查看 MQTT 包校验和历史帧校验。每包的 `syncDataCnt` 包含开始和结束标志，有效帧数排除这两个标志。即使包齐且尾包为 `complete`，启用内层校验后，缺帧、重复、乱序、数量不符或无法识别的历史帧都会使任务失败。例如“MQTT PASS，历史帧 FAIL，缺失 0001，期望 3 条，实际 2 条”。JSON 任务中的 `mqtt_status` 和 `history` 分别保存两层结果。
 
 | 终端提示 | 对应 V1.6 主题（省略网关 MAC 后缀） | 怎么看 |
 | --- | --- | --- |

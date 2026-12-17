@@ -3,24 +3,12 @@ from dataclasses import asdict
 from pathlib import Path
 from time import time
 
-from jinja2 import Environment, FileSystemLoader
-
-from bedband.report.html_report import stamp
-from bedband.time_utils import run_id_for
+from bedband.report.allure_report import attach, destination, make_result, redact, save, step
+from bedband.time_utils import run_id_for, run_start, stamp
 from ..config_loader import ROOT
 from ..mqtt.matcher import decode
-
-
-def redact(value):
-    if isinstance(value, dict):
-        if isinstance(value.get("url"), str) and "?" in value["url"]:
-            value = dict(value, url=value["url"].split("?", 1)[0] + "?***")
-        return {k: "***" if any(word in k.lower() for word in
-                               ("password", "passwd", "pwd", "secret", "token", "username"))
-                else redact(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [redact(v) for v in value]
-    return value
+from .ota_view import timeline
+from .overview import view
 
 
 def snapshot(task):
@@ -31,10 +19,6 @@ def snapshot(task):
         raw = task.payload if isinstance(task.payload, bytes) else task.payload.encode()
         record["payload"] = decode(raw)
     return record
-
-
-def template(name):
-    return Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template(name)
 
 
 def ota_summary(event):
@@ -85,30 +69,111 @@ def describe(payload, topic, received):
     return " · ".join(parts) or "查看报文"
 
 
-def render_html(path, report, events):
-    if any("/OTA/" in t["topic"] for t in report["tasks"]) or report["case_id"].startswith("OTA-"):
-        from .ota_view import render
-        html = render(report, events, pretty, describe, template("ota.html"))
-        (path / "report.html").write_text(html, encoding="utf8")
-        return
-    # 以内部任务编号关联，重复 taskId 和并发回包不能按先后顺序猜测归属。
-    replies = {task["internal_id"]: [] for task in report["tasks"]}
-    other = []
+def feature(key):
+    for prefix, title in (("CONNECT", "蓝牙连接"), ("OTA", "固件升级"), ("EFFECT", "配置生效"),
+                          ("FLOW", "多步骤流程"), ("GET", "配置查询"), ("SET", "配置修改"),
+                          ("O", "升级专项"), ("C", "配置专项"), ("B", "蓝牙与睡眠专项")):
+        if key.startswith(prefix):
+            return title
+    return "网关协议"
+
+
+def export_report(directory, report, events, bridge=None):
+    key = report["case_id"]
+    tasks = report.get("tasks", [])
+    end = report.get("ended_at")
+    if end is None:
+        try:
+            end = run_start(report["run_id"]).timestamp()
+        except (ValueError, KeyError):
+            end = time()
+    start = report.get("started_at", min((t["started_at"] for t in tasks),
+                                         default=end - (report.get("elapsed") or 0)))
+    title = report.get("name") or feature(key)
+    device = report.get("gateway") or (tasks[0]["topic"].split("/")[-1] if tasks else None)
+    if device:
+        title = f"{title} · {device}"
+    record = make_result("网关", feature(key), key, title,
+                         report["status"], report.get("reason", ""), start=start, stop=end,
+                         live=report.get("mode") == "LIVE")
+    attach(directory, record, "用例结果与断言", report)
+    attach(directory, record, "MQTT 收包流水", events)
+    if any("/OTA/" in t["topic"] for t in tasks):
+        description, rows = timeline(report, events, describe)
+        lines = [f"{stamp(row['at'])}  {row['label']}  {row['text']}  {row['note']}" for row in rows]
+        attach(directory, record, "升级时间线（上海时间）", "\n".join(lines))
+    else:
+        overview = view(report, events)
+        description = "\n".join(overview[k] for k in ("title", "why", "advice"))
+        attach(directory, record, "检查汇总与配置对比", overview)
+    attach(directory, record, "判定说明", description)
+    for i, observation in enumerate(report.get("observations", []), 1):
+        if isinstance(observation, dict):
+            if observation.get("internal_id") and report.get("attempts"):
+                continue
+            name = observation.get("stage") or observation.get("label") or observation.get("action")
+            if "packets" in observation:
+                name = f"同步 {observation.get('mac')} · {observation['packets']} 包"
+            item = step(record, f"观测 {i} · {name or '专项记录'}", observation.get("status", "PASS"))
+        else:
+            item = step(record, f"观测 {i} · {observation}")
+        attach(directory, item, "观测详情", observation)
+
+    replies = {t["internal_id"]: [] for t in tasks}
     for event in events:
         ids = event.get("candidates", [])
         if event["kind"] == "MATCHED" and len(ids) == 1 and ids[0] in replies:
             replies[ids[0]].append(event)
+    for i, task in enumerate(tasks, 1):
+        start = task["started_at"]
+        stop = start + task["elapsed"] if task.get("elapsed") is not None else None
+        name = describe(task["payload"], task["topic"], False)
+        state = task.get("status", "WAITING")
+        item = step(record, f"指令 {i} · {name} · {state}", state, task.get("reason"), start=start, stop=stop)
+        attach(directory, item, "下发主题与请求", {"topic": task["topic"], "payload": task["payload"]})
+        matched = replies[task["internal_id"]]
+        if matched:
+            attach(directory, item, "唯一匹配的响应", matched)
+        if "/OTA/" in task["topic"]:
+            for event in matched:
+                at = event["received_at"]
+                step(item, ota_summary(event), start=at, stop=at)
+    for row in report.get("steps", []):
+        start = row.get("started_at")
+        stop = start + row["elapsed"] if start is not None and row.get("elapsed") is not None else None
+        item = step(record, f"步骤 {row['number']} · {row.get('op', '操作')}", row["status"],
+                    row.get("reason"), start=start, stop=stop)
+        attach(directory, item, "输入与输出", row)
+    for attempt in report.get("attempts", []):
+        item = step(record, f"升级判定 · 预期 {attempt.get('expected')} · 实际 {attempt.get('outcome', '未知')}",
+                    attempt["status"], attempt.get("reason"))
+        attach(directory, item, "任务判定", attempt)
+    for check in report.get("checks", []):
+        item = step(record, f"检查 {check['field']} {check['op']}", "PASS" if check["passed"] else "FAIL")
+        attach(directory, item, "断言详情", check)
+    for action in report.get("interventions", []):
+        if isinstance(action, str):
+            step(record, "模拟操作 · " + action)
         else:
-            other.append(event)
-    groups = [(t, replies[t["internal_id"]]) for t in report["tasks"]]
-    from .overview import view
-    from .ota_view import LABELS
-    gateway = next((t["topic"].split("/")[-1] for t in report["tasks"]), None)
-    html = template("gateway.html").render(
-        r=report, groups=groups, other=other, pretty=pretty, stamp=stamp, describe=describe,
-        gateway=gateway, category="网关", status=LABELS.get(report["status"], report["status"]),
-        **view(report, events))
-    (path / "report.html").write_text(html, encoding="utf8")
+            step(record, "人工操作 · " + action["action"], "PASS" if action["confirmed"] else "UNVERIFIED",
+                 start=action.get("prompted_at"), stop=action.get("answered_at"))
+    if report.get("restore"):
+        step(record, "恢复检查 · " + report["restore"], "FAIL" if report["restore"] == "FAILED" else "PASS")
+    return save(directory, record, bridge)
+
+
+def results_for(path, data):
+    folder = path.parent / "allure-results"
+    if data.get("allure_run") and not any(folder.glob("*-result.json")):
+        candidate = (ROOT / "reports" / data["allure_run"]).resolve()
+        if candidate.is_relative_to((ROOT / "reports").resolve()) and candidate.name == "allure-results":
+            folder = candidate
+    if any(folder.glob("*-result.json")):
+        return folder
+    # 旧报告只读补导，不向可能属于其他批次的目录追加。
+    log = path.with_name("messages.jsonl")
+    events = [json.loads(line) for line in log.read_text(encoding="utf8").splitlines() if line] if log.exists() else []
+    return export_report(path.parent / "allure-results", redact(data), redact(events))
 
 
 def pretty(value):
@@ -116,16 +181,21 @@ def pretty(value):
 
 
 def write_report(case_id, result, executor, directory=ROOT / "reports"):
-    run_id = run_id_for(time())
+    ended = time()
+    run_id = run_id_for(ended)
     path = Path(directory) / run_id
     path.mkdir(parents=True, exist_ok=False)
     events = redact(executor.events)
     report = redact(dict(result, case_id=case_id, run_id=run_id, qos=executor.settings.get("qos"),
                          tasks=[snapshot(t) for t in executor.tasks], event_count=len(events)))
+    report["ended_at"] = ended
+    target, bridge = destination(path / "allure-results", ROOT)
+    if bridge and target.is_relative_to(ROOT / "reports"):
+        report["allure_run"] = target.relative_to(ROOT / "reports").as_posix()
     summary = pretty(report)
     (path / "report.json").write_text(summary, encoding="utf8")
     with (path / "messages.jsonl").open("w", encoding="utf8") as stream:
         for event in events:
             stream.write(json.dumps(event, ensure_ascii=False) + "\n")
-    render_html(path, report, events)
+    export_report(target, report, events, bridge)
     return path

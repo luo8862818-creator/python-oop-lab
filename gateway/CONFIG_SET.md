@@ -65,7 +65,7 @@
 .\.venv\Scripts\python.exe -X utf8 -m pytest -c gateway/pytest.ini gateway/testcases/integration/case_live_set.py --live-config-set --config-case SET-015 -s -v -rs
 ```
 
-实机 SET 前先将目标字段的原值、网关 MAC 和用例编号写入 gateway/reports/config/backups/。备份失败时禁止写入。备份文件不含 Broker 密码。每次执行的 report.html、report.json 和 messages.jsonl 位于 gateway/reports/config/ 的时间目录。
+实机 SET 前先将目标字段的原值、网关 MAC 和用例编号写入 gateway/reports/config/backups/。备份失败时禁止写入。备份文件不含 Broker 密码。每次执行的 report.json 和 messages.jsonl 位于 gateway/reports/config/ 的时间目录。
 
 | restore | 排查方式 |
 | --- | --- |

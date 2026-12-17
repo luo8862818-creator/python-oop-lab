@@ -1,14 +1,16 @@
 """专项菜单。预检不创建会话，每次只授权一个场景。"""
 from copy import deepcopy
+from time import time
 from urllib.parse import urlsplit
 
 from bedband.protocol.mac_utils import normalize_mac
+from bedband.report.allure_report import serve
 
 from .config_loader import ROOT, load_config, positive
 from .console import Console, emit
 from .config_set import CheckFailed
 from .mqtt.executor import TransportError
-from .mqtt.session import MqttSession
+from .mqtt.session import MqttSession, WindowClosed
 from .protocol.ota import prepare, scenarios
 from .report.report_generator import write_report
 from .special_ble import run_ble, sleep_rules
@@ -158,11 +160,24 @@ def execute(p, cfg):
     if not confirm("确认上述实机操作及设备地址"):
         return
     session = MqttSession(cfg["mqtt"], notify=Console())
-    notes = []
+    notes, actions = [], []
+    started = time()
+
+    def record_confirm(prompt):
+        action = dict(action=prompt, confirmed=False, prompted_at=time())
+        actions.append(action)
+        try:
+            action["confirmed"] = confirm(prompt)
+            return action["confirmed"]
+        finally:
+            action["answered_at"] = time()
+
     result = dict(status="ERROR", reason="执行中断")
     try:
         runner = {"O": run_upgrade, "C": run_config, "B": run_ble}[key[0]]
-        result = runner(session, p, notes, confirm)
+        result = runner(session, p, notes, record_confirm)
+    except WindowClosed as exc:
+        result.update(status="UNVERIFIED", reason=str(exc))
     except CheckFailed as exc:
         result.update(status=exc.status, reason=str(exc))
     except (KeyboardInterrupt, EOFError):
@@ -171,10 +186,15 @@ def execute(p, cfg):
         result.update(reason=f"{type(exc).__name__}，请检查连接、现场状态及报告")
     finally:
         session.close()
-        result.update(mode="LIVE", name=CASES[key], observations=notes)
+        result.update(mode="LIVE", name=CASES[key], observations=notes, started_at=started,
+                      interventions=actions, gateway=p["usb"])
+        if key.startswith("O"):
+            result.setdefault("attempts", [n for n in notes if isinstance(n, dict) and "internal_id" in n])
         path = write_report(key, result, session.records((0, 0)), ROOT / "reports/special")
         emit(f"{result['status']} {result.get('reason', '')}  恢复检查 {result.get('restore', '无')}")
-        emit(f"报告 {path / 'report.html'}")
+        emit(f"Allure 结果 {path / 'allure-results'}")
+    if input("输入 1 打开本次 Allure 报告，直接回车返回首页 > ").strip() == "1":
+        serve(path / "allure-results")
 
 
 def menu(choose):

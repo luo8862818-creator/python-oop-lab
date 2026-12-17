@@ -34,7 +34,8 @@ def test_returns_home_and_reads_new_report(monkeypatch, tmp_path, capsys):
     def query(args):
         path = tmp_path / "reports/live/2026-12-16_21-19-46"
         path.mkdir(parents=True)
-        (path / "report.html").touch()
+        (path / "allure-results").mkdir()
+        (path / "allure-results" / "a-result.json").write_text("{}", encoding="utf8")
         (path / "report.json").write_text(
             '{"case_id":"GET-001","status":"PASS","mode":"LIVE","tasks":[{"final":{"filter_rssi":90}}]}',
             encoding="utf8")
@@ -82,11 +83,12 @@ def test_compact_set(monkeypatch, client, settings, sample, capsys):
 def test_latest_live_only(monkeypatch, tmp_path):
     monkeypatch.setattr(menu, "ROOT", tmp_path)
     opened = []
-    monkeypatch.setattr(menu.os, "startfile", opened.append)
+    monkeypatch.setattr(menu, "serve", opened.append)
     for stamp, mode in [("01", "LIVE"), ("02", "LIVE"), ("03", "OFFLINE")]:
         path = tmp_path / "reports/live" / stamp
         path.mkdir(parents=True)
         (path / "report.json").write_text('{"mode":"' + mode + '"}', encoding="utf8")
-        (path / "report.html").touch()
+        (path / "allure-results").mkdir()
+        (path / "allure-results" / "a-result.json").write_text("{}", encoding="utf8")
     menu.show_reports(latest=True)
-    assert opened == [str(tmp_path / "reports/live/02/report.html")]
+    assert opened == [tmp_path / "reports/live/02/allure-results"]

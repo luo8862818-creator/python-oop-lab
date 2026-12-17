@@ -57,4 +57,4 @@
 
 ## 报告
 
-查看 gateway/reports/effects/ 下对应时间目录的 report.html、report.json 和 messages.jsonl。observations 汇总 RSSI 样本、环境报文数与间隔或重启探测结果。test_status 是恢复前结果，最终 status 同时考虑恢复。restore=VERIFIED 表示最终 GET 与原状态一致。若出现 FAILED 或只有原值备份而没有完整报告，暂停后续测试，待设备在线后对照备份检查并恢复。
+查看 gateway/reports/effects/ 下对应时间目录的 report.json 和 messages.jsonl。observations 汇总 RSSI 样本、环境报文数与间隔或重启探测结果。test_status 是恢复前结果，最终 status 同时考虑恢复。restore=VERIFIED 表示最终 GET 与原状态一致。若出现 FAILED 或只有原值备份而没有完整报告，暂停后续测试，待设备在线后对照备份检查并恢复。

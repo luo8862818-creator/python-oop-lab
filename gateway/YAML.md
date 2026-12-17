@@ -109,6 +109,6 @@ field 默认读取响应，可以写 `result`、`response.result` 或 `wifi_serv
 
 ## 6. 查看报告
 
-每条用例结束后终端会打印独立目录。打开其中的 report.html 查看请求、响应、逐项断言和失败原因。report.json 保存结构化结果，messages.jsonl 保存脱敏后的收包流水。模拟时间为 0 秒是正常现象，不能用来判断真实设备性能。
+每条用例结束后终端会打印独立目录。打开本轮 Allure 报告 查看请求、响应、逐项断言和失败原因。report.json 保存结构化结果，messages.jsonl 保存脱敏后的收包流水。模拟时间为 0 秒是正常现象，不能用来判断真实设备性能。
 
 如果出现收集错误，先查看提示的 YAML 文件名和出错位置。pytest 会先读取所有文件，再应用 -k 筛选。若出现 TIMEOUT，检查请求和响应 Topic、match 以及是否选择了 silence。请勿在用例文件里写入真实密码。

@@ -171,7 +171,7 @@ sleep_lifecycle_assertions:
 
 report:
   console: true
-  html: true
+  allure: true  # 保存本轮设备检查、采集统计和任务明细
   json: true
   save_raw_mqtt: true
   save_parsed_data: true

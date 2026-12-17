@@ -18,3 +18,10 @@ def run_start(run_id):
     if run_id.endswith("Z"):
         return datetime.strptime(run_id, "%Y%m%dT%H%M%S_%fZ").replace(tzinfo=timezone.utc)
     return datetime.strptime(run_id.removesuffix("_Shanghai"), RUN_FORMAT).replace(tzinfo=SHANGHAI)
+
+
+def stamp(value, short=False):
+    if value is None:
+        return "—"
+    dt = datetime.fromtimestamp(value, SHANGHAI)
+    return dt.strftime("%H:%M:%S.%f" if short else "%Y-%m-%d %H:%M:%S.%f")[:-3]

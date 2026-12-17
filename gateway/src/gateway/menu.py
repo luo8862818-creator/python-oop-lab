@@ -3,12 +3,14 @@ import json
 import os
 import subprocess
 
+from bedband.report.allure_report import serve
+from .report.report_generator import results_for
 from . import cli
 from .config_loader import DEFAULT, ROOT, load_config
 from .console import emit
 
 HOME = ["实机查询网关配置（只读）", "实机修改 RSSI，回读并恢复原值",
-        "更多实机操作", "打开最新实机报告", "查看历史实机报告", "编辑本机配置",
+        "更多实机操作", "打开最新 Allure 实机报告", "查看历史 Allure 实机报告", "编辑本机配置",
         "专项测试 29 项（OTA / 配置 / 蓝牙睡眠 / 本地预检）"]
 GROUPS = {"查询配置": "GET", "修改配置": "SET", "验证配置生效与重启": "EFFECT",
           "连接或断开外设": "CONNECT", "多步骤查询": "FLOW", "OTA 固件升级": "OTA"}
@@ -108,7 +110,8 @@ def live_args(key, kind, row, config):
 
 
 def reports():
-    return set((ROOT / "reports").glob("*/*/report.json"))
+    root = ROOT / "reports"
+    return set(root.glob("*/report.json")) | set(root.glob("*/*/report.json"))
 
 
 def live_reports(paths):
@@ -117,19 +120,21 @@ def live_reports(paths):
             data = json.loads(path.read_text(encoding="utf8"))
         except (OSError, ValueError):
             continue
-        if isinstance(data, dict) and data.get("mode") == "LIVE":
+        if isinstance(data, dict) and (data.get("mode") == "LIVE" or
+                                       ("mode" not in data and data.get("case_id") == "GW-LIVE-001")):
+            data["mode"] = "LIVE"
             yield path, data
 
 
 def show_reports(latest=False):
-    entries = [(p, d) for p, d in live_reports(reports()) if p.with_suffix(".html").is_file()]
+    entries = list(live_reports(reports()))
     if not entries:
         emit("还没有实机报告。")
         return
     index = 0 if latest else choose("实机报告 · 最新在前", [
         f"{p.parent.name[:19]}  {d.get('case_id')}  {d.get('status')}" for p, d in entries])
     if index is not None:
-        os.startfile(str(entries[index][0].with_suffix(".html")))
+        serve(results_for(*entries[index]))
 
 
 def execute(key, cases):
@@ -159,7 +164,7 @@ def execute(key, cases):
             emit({"VERIFIED": "已验证恢复原配置", "NOT_NEEDED": "无需恢复"}.get(
                 data["restore"], "警告：未确认恢复，请先检查网关配置！"))
         if input("输入 1 打开本次报告，直接回车返回首页 > ").strip() == "1":
-            os.startfile(str(path.with_suffix(".html")))
+            serve(results_for(path, data))
         return
     emit(f"未找到本次实机报告，请查看上方提示。退出码 {code}")
 

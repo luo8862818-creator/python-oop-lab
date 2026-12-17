@@ -1,7 +1,5 @@
 """从已有的任务和接收流水生成 OTA 阅读视图，不重新判定测试结果。"""
 
-from bedband.report.html_report import stamp
-
 LABELS = {"UNVERIFIED": "待确认", "BLOCKED": "条件不足", "PASS": "通过", "FAIL": "未通过",
           "TIMEOUT": "等待超时", "ERROR": "执行异常"}
 KINDS = {"AMBIGUOUS": "无法区分指令", "POST_RESULT_PROGRESS": "终报后继续上报",
@@ -62,14 +60,13 @@ def summary(report, sent, replies):
     return title, why, advice
 
 
-def render(report, events, pretty, describe, template):
+def timeline(report, events, describe):
     tasks = report["tasks"]
     ota = [t for t in tasks if "/OTA/" in t["topic"]]
     sent = [t for t in ota if t["submitted"]]
     ids = {t["internal_id"]: i for i, t in enumerate(tasks, 1)}
     replies = [e for e in events if e["topic"].startswith("VS/UPLINK/GE/OTA/RSP/")
                and e.get("payload") and not e.get("retained") and any(i in ids for i in e["candidates"])]
-    finals = [e for e in replies if e["payload"].get("msgType") == "result"]
     title, why, advice = summary(report, sent, replies)
     rows = []
     for i, t in enumerate(tasks, 1):
@@ -79,47 +76,30 @@ def render(report, events, pretty, describe, template):
             text = "下发升级指令" if t["submitted"] else "升级指令未发出"
             if i > 1 and p.get("taskId") and any(x["payload"].get("taskId") == p["taskId"] for x in tasks[:i-1]):
                 text += " · 复用首次任务号"
-        rows.append(dict(at=t["started_at"], order=i*2, label=f"指令 {i}", text=text, tone="send",
-                         payload=p, topic=t["topic"], note="", task=p.get("taskId")))
+        rows.append(dict(at=t["started_at"], order=i*2, label=f"指令 {i}", text=text, note=""))
     for e in events:
         p = e.get("payload") or {}
         targets = [ids[k] for k in e["candidates"] if k in ids]
         label = "指令 " + " / ".join(map(str, targets)) if targets else "未关联"
         kind = e["kind"]
         note = KINDS.get(kind, "")
-        tone = "warn" if note else ""
         text = describe(p, e["topic"], True)
         if "/OTA/" in e["topic"]:
             if len(targets) == 1 and p.get("target"):
                 expected = tasks[targets[0]-1]["payload"].get("target")
                 if expected and p["target"] != expected:
                     note = " · ".join(filter(None, (note, f"target={p['target']}，预期 {expected}")))
-                    tone = "warn"
             if p.get("msgType") == "result":
                 text = {"0": "网关返回失败", "1": "网关返回成功"}.get(str(p.get("result")), "网关返回结果")
                 text += f" · result={p.get('result', '缺失')}"
                 if "transferPercent" in p:
                     text += f" · 传输 {p['transferPercent']}"
-                tone = {"0": "bad", "1": "good"}.get(str(p.get("result")), "warn")
             elif "transferPercent" in p:
                 text = f"固件传输 {p['transferPercent']}"
             elif "downloadPercent" in p:
                 text = f"固件下载 {p['downloadPercent']}"
         # 同一毫秒触发第二条发送时，将第一条的触发进度排在前面。
         rows.append(dict(at=e["received_at"], order=2*max(targets, default=len(tasks))+1,
-                         label=label, text=text, tone=tone, payload=e["payload"], topic=e["topic"],
-                         note=note, task=p.get("taskId")))
+                         label=label, text=text, note=note))
     rows.sort(key=lambda r: (r["at"], r["order"]))
-    def unique(values):
-        return "、".join(dict.fromkeys(str(v) for v in values if v)) or "—"
-    payloads = [t["payload"] for t in ota]
-    devices = unique(f"{p.get('target') or '型号缺失'} · {d['mac']}" for p in payloads
-                     for d in (p.get("device") or []) if isinstance(d, dict) and d.get("mac"))
-    files = unique(p["url"].split("?")[0].split("/")[-1] for p in payloads if p.get("url"))
-    tasks_used = unique(p.get("taskId") for p in payloads)
-    return template.render(category="OTA",
-        r=report, status=LABELS.get(report["status"], report["status"]), title=title, why=why,
-        advice=advice, device=devices, files=files, tasks_used=tasks_used, sent=len(sent),
-        gateway=unique(t["topic"].split("/")[-1] for t in ota), received=len(replies),
-        finals=len(finals), rows=rows, pretty=pretty, stamp=stamp,
-        multiple=len({p.get("taskId") for p in payloads}) > 1)
+    return "\n".join((title, why, advice)), rows

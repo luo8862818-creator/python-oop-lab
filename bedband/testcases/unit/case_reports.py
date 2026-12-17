@@ -2,9 +2,9 @@ import json
 
 from bedband.config_loader import broadcast_only, sleep_only
 from bedband.mqtt.message_collector import Collector
-from bedband.report.html_report import render_html, stamp, sync_row
+from bedband.report.summary import details, export_report, sync_row
 from bedband.report.report_generator import write_report
-from bedband.time_utils import run_id_for, run_start
+from bedband.time_utils import run_id_for, run_start, stamp
 from bedband.validators.gateway import evaluate
 from case_multi import simulation
 from conftest import packet
@@ -21,11 +21,15 @@ def test_reports(config, tmp_path, capsys):
     for value in (bad, task["taskId"], "缺包=[2]", "UNVERIFIED", "FAIL"):
         assert value in text
     assert task["missing"] == [2]
-    assert all("private-value" not in p.read_text(encoding="utf8") for p in tmp_path.iterdir())
+    assert all("private-value" not in p.read_text(encoding="utf8") for p in tmp_path.rglob("*") if p.is_file())
     assert len(list(tmp_path.glob("*.json"))) == 3
-    html = path.with_suffix(".html").read_text(encoding="utf8")
-    assert "缺包序号" in html and "[2]" in html and "同步失败" in html
-    assert "床带综合测试" in html and "实时连接数据" in html
+    directory = tmp_path / "allure" / result["run_id"] / "allure-results"
+    record, = [json.loads(p.read_text(encoding="utf8")) for p in directory.glob("*-result.json")]
+    assert record["status"] == "failed"
+    assert {group["name"] for group in record["steps"]} == {f"设备 {mac}" for mac in result["devices"]}
+    summary_text = (directory / record["attachments"][0]["source"]).read_text(encoding="utf8")
+    assert "缺包序号" in summary_text and "[2]" in summary_text and "同步失败" in summary_text
+    assert "床带综合测试" in summary_text and "实时连接数据" in summary_text
 
 
 def test_disabled(config, tmp_path, capsys):
@@ -35,7 +39,7 @@ def test_disabled(config, tmp_path, capsys):
     assert not list(tmp_path.iterdir()) and not capsys.readouterr().out
 
 
-def test_html_session_and_tasks(config, tmp_path):
+def test_allure_session_and_tasks(config, tmp_path):
     mac = config["devices"]["include"][0]
     sleep_only(config, mac=mac)
     config["report"].update(json=False, console=False)
@@ -53,22 +57,24 @@ def test_html_session_and_tasks(config, tmp_path):
     second = packet(config, taskId="dfcaac3e-66a7-47b5-8361-5e95b4eb8857")
     c.receive(keys["sleep_sync"], json.dumps(second), 57609)
     result = evaluate(c, 57616)
-    html_path = write_report(result, config, tmp_path)
-    assert html_path.suffix == ".html" and result["status"] == "PASS"
-    html = html_path.read_text(encoding="utf8")
-    for expected in ("到时结束", "同步成功", "任务 2", "2 / 2", "3 <em>包", "25.000 秒",
+    directory = write_report(result, config, tmp_path)
+    assert directory.name == "allure-results" and result["status"] == "PASS"
+    record, = [json.loads(p.read_text(encoding="utf8")) for p in directory.glob("*-result.json")]
+    assert record["status"] == "passed"
+    summary_text = (directory / record["attachments"][0]["source"]).read_text(encoding="utf8")
+    for expected in ("到时结束", "同步成功", "任务 2", "2 / 2", "3 包", "25.000 秒",
                      "1970-01-01 23:59:59.000 – 1970-01-02 00:00:01.000",
                      "1970-01-01 16:00:00.000 – 1970-01-01 17:00:00.000",
                      stamp(c.started_at), stamp(c.subscribed_at), stamp(c.ended_at)):
-        assert expected in html
-    assert "not-in-report" not in html and p["syncData"][0] not in html
+        assert expected in summary_text
+    assert "not-in-report" not in summary_text and p["syncData"][0] not in summary_text
     c.stop_reason = "手动停止"
     assert evaluate(c)["status"] == "UNVERIFIED"
-    interrupted = render_html(evaluate(c))
+    interrupted = details(evaluate(c))
     assert "手动停止" in interrupted and "监听已提前停止" in interrupted
 
 
-def test_html_filtered_and_empty(config, tmp_path):
+def test_allure_filtered_and_empty(config, tmp_path):
     sleep_only(config)
     c = Collector(config, tmp_path)
     key = next(t for t, k in c.channels.items() if k == "sleep_sync")
@@ -79,13 +85,13 @@ def test_html_filtered_and_empty(config, tmp_path):
     assert list(result["outside"]) == [other]
     assert result["outside"][other]["sleep_sync"] == 1
     assert result["channel_messages"]["sleep_sync"] == 3
-    html = render_html(result)
-    assert "历史同步 3 条" in html and "设备筛选前已是 0 条" not in html
-    assert "目标列表外的设备" in html and other in html and "0 <em>包" in html
-    assert "未收到" in html and "<details>" not in html
+    summary_text = details(result)
+    assert "历史同步 3 条" in summary_text and "设备筛选前已是 0 条" not in summary_text
+    assert "目标列表外的设备" in summary_text and other in summary_text and "0 包" in summary_text
+    assert "未收到" in summary_text
 
 
-def test_html_conflict_and_escaping(config, tmp_path):
+def test_conflict_and_plain_text(config, tmp_path):
     sleep_only(config)
     c = Collector(config, tmp_path)
     keys = {k: t for t, k in c.channels.items()}
@@ -97,19 +103,23 @@ def test_html_conflict_and_escaping(config, tmp_path):
                                                      data=dict(p, action="datasync"))))
     r = evaluate(c)
     assert sync_row(mac, r["devices"][mac])["label"] == "交互异常"
-    html = render_html(r)
-    assert "未收到同步包" in html and "失败或异常响应" in html
-    assert "&lt;script&gt;bad()" in html and "<script>bad()" not in html
+    summary_text = details(r)
+    assert "未收到同步包" in summary_text and "失败或异常响应" in summary_text
+    directory = tmp_path / "allure-results"
+    export_report(directory, r)
+    record = json.loads(next(directory.glob("*-result.json")).read_text(encoding="utf8"))
+    assert record["attachments"][0]["type"] == "text/plain"
+    assert "descriptionHtml" not in record
 
 
-def test_html_broadcast_legacy(config, tmp_path):
+def test_allure_broadcast_legacy(config, tmp_path):
     broadcast_only(config)
     r = evaluate(Collector(config, tmp_path))
     del r["timing"], r["outside"]
     r["run_id"] = "20261215T053319_742430Z"
-    html = render_html(r)
-    assert "2026-12-15 13:33:19.742" in html
-    assert "历史报告" in html and "广播 · 设备统计" in html and "同步成功设备" not in html
+    summary_text = details(r)
+    assert "2026-12-15 13:33:19.742" in summary_text
+    assert "历史报告" in summary_text and "广播 · 设备统计" in summary_text and "同步成功设备" not in summary_text
 
 
 def test_shanghai_filenames(config, tmp_path, monkeypatch):
@@ -121,17 +131,18 @@ def test_shanghai_filenames(config, tmp_path, monkeypatch):
     expected = "2026-12-15_13-34-00.008238"
     assert c.run_id == expected and run_start(expected).timestamp() == c.started_at
     assert run_start(expected + "_Shanghai") == run_start(expected)
-    for name in (f"report_{expected}.json", f"report_{expected}.html", f"mqtt_raw_{expected}.jsonl"):
+    for name in (f"report_{expected}.json", f"mqtt_raw_{expected}.jsonl"):
         assert (tmp_path / name).is_file()
     assert path.name == f"report_{expected}.json"
+    assert list((tmp_path / "allure" / expected / "allure-results").glob("*-result.json"))
     assert run_id_for(57600) == "1970-01-02_00-00-00.000000"
 
 
 def test_empty_sync_guidance(config, tmp_path):
     sleep_only(config)
     c = Collector(config, tmp_path)
-    assert "订阅已确认，监听期间" not in render_html(evaluate(c))
+    assert "订阅已确认，监听期间" not in details(evaluate(c))
     c.subscribed_at = c.started_at
-    html = render_html(evaluate(c))
-    assert "设备筛选前已是 0 条" in html and "无需等到离床" in html
-    assert "已成功同步 0 次，要求至少 1 次" in html
+    summary_text = details(evaluate(c))
+    assert "设备筛选前已是 0 条" in summary_text and "无需等到离床" in summary_text
+    assert "已成功同步 0 次，要求至少 1 次" in summary_text

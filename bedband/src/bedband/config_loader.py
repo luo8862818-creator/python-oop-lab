@@ -106,8 +106,9 @@ def _validate_rules(c):
         raise ValueError("timing_mode 必须为 observe 或 strict")
     if l["expected_sleep_status"] > 15 or l["expected_sleep_status"] in b["state"]["out_of_bed_codes"]:
         raise ValueError("expected_sleep_status 非法或与离床码冲突")
-    c["report"].setdefault("html", c["report"].get("json", True))
-    _validate_keys(c["report"], "report", flags="console html json save_raw_mqtt save_parsed_data "
+    report = c["report"]
+    report.setdefault("allure", report.pop("html", report.get("json", True)))
+    _validate_keys(c["report"], "report", flags="console allure json save_raw_mqtt save_parsed_data "
                    "save_device_statistics save_failure_details")
 
 

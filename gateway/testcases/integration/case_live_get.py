@@ -22,7 +22,7 @@ def test_live_config_get(mqtt_session):
         raise
     finally:
         console.finish(result, monotonic() - start)
-        path = write_report("GW-LIVE-001", result, session.records(mark))
+        path = write_report("GW-LIVE-001", dict(result, mode="LIVE"), session.records(mark))
         print(f"网关测试报告 {path}")
     status = result["status"]
     if status == "UNVERIFIED":

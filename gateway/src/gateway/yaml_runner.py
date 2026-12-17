@@ -102,11 +102,12 @@ def verdict(case, task):
     for rule in case["assertions"]:
         field, op = rule["field"], rule["op"]
         passed = check_rule(rule, task.payload, data)
-        result["checks"].append(dict(field=field, op=op, passed=passed))
+        target = task.payload if field.startswith("request.") else data
+        path = field.removeprefix("request.").removeprefix("response.")
+        found, actual = find_value(target, path)
+        evidence = redact({field: {"expected": rule.get("value"), "actual": actual, "found": found}})
+        result["checks"].append(dict(field=field, op=op, passed=passed, evidence=evidence[field]))
         if not passed:
-            target = task.payload if field.startswith("request.") else data
-            path = field.removeprefix("request.").removeprefix("response.")
-            found, actual = find_value(target, path)
             detail = "字段不存在"
             if found:
                 detail = f"实际类型 {type(actual).__name__}"

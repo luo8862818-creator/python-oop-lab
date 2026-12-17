@@ -83,11 +83,11 @@ def test_repeat_after_result(settings, client, monkeypatch, capsys, tmp_path, co
     assert records.tasks[1].final["result"] == "0"
     output = capsys.readouterr().out
     path = write_report("OTA-005", result, records, tmp_path)
-    html = (path / "report.html").read_text(encoding="utf8")
-    assert "08:16:40:213" in output and "08:16:40:213" in html
+    timeline = "\n".join(p.read_text(encoding="utf8") for p in (path / "allure-results").glob("*.txt"))
+    assert "08:16:40:213" in output and "08:16:40.213" in timeline
     if continued:
         assert "再次返回" in result["reason"]
-        for text in (html, output):
+        for text in (timeline, output):
             assert "终报后继续上报" in text and "固件传输 60%" in text
             assert "终报后再次收到结果" in text
     else:

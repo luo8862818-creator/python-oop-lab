@@ -60,3 +60,16 @@ def test_bad_topic(pattern, config):
     c["mqtt"]["topics"]["sleep_sync"]["topic"] = pattern
     with pytest.raises(ValueError, match="topic"):
         topics(c)
+
+
+@pytest.mark.parametrize("new,old,expected", [(None, False, False), (True, False, True), (False, True, False)])
+def test_allure_setting_migration(tmp_path, new, old, expected):
+    data = yaml.safe_load(EXAMPLE.read_text(encoding="utf8"))
+    data["report"].pop("allure")
+    data["report"]["html"] = old
+    if new is not None:
+        data["report"]["allure"] = new
+    path = tmp_path / "legacy.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf8")
+    report = load_config(path)["report"]
+    assert report["allure"] is expected and "html" not in report

@@ -26,7 +26,7 @@ def mqtt_session(request):
     try:
         config = load_config()
     except (OSError, ValueError) as exc:
-        result = dict(status="BLOCKED", business="UNKNOWN",
+        result = dict(mode="LIVE", status="BLOCKED", business="UNKNOWN",
                       reason=f"检查本地配置和环境变量 ({type(exc).__name__})")
         path = write_report("GW-LIVE-001", result, Executor({}))
         pytest.skip(f"BLOCKED {result['reason']} {path}")

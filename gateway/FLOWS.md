@@ -65,4 +65,4 @@
 
 ## 查看报告
 
-gateway/reports/flows/ 每次运行按用例生成 report.html、report.json 和 messages.jsonl。HTML 的步骤记录可展开，包含开始时间、输入、输出、耗时及状态。OTA-012 的报告在 gateway/reports/ota/。离线 PASS 只证明模拟结果符合所写预期。
+gateway/reports/flows/ 每次运行按用例生成 report.json 和 messages.jsonl。Allure 的步骤记录可展开，包含开始时间、输入、输出、耗时及状态。OTA-012 的报告在 gateway/reports/ota/。离线 PASS 只证明模拟结果符合所写预期。

@@ -1,5 +1,20 @@
 # USB 蓝牙网关 MQTT 测试
 
+## 安装和查看 Allure 报告
+
+在仓库根目录用项目虚拟环境安装 Python 依赖，网关和床带共用同一组依赖。
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r gateway/requirements.txt
+~~~
+
+查看报告还需安装 [Allure 2 CLI（Windows）](https://allurereport.org/docs/v2/install-for-windows/) 和 Java，并将 Allure 的 bin 目录加入 PATH。没有 CLI 时仍可保存结果。
+
+- 双击“网关测试.cmd”，选 **4** 打开最新实机报告，选 **5** 选择历史实机报告。选中只有旧版 JSON 的运行时，程序会在本地补导。原始文件保留。按 Ctrl+C 停止本地查看服务。
+- 网关菜单直跑的场景在各自时间目录下保存 allure-results。pytest 每次在 gateway/reports/allure/ 下创建独立时间目录，多个用例共用该轮结果。也可传入 --alluredir 指定目录。复制终端打印的 allure serve 命令即可查看离线或实机报告。
+- 按模块和用例编号展开步骤，查看单条指令的请求及唯一匹配的响应。未匹配、重复、迟到、归属不明的消息保留在“MQTT 收包流水”。OTA 另有“升级时间线（上海时间）”。实机 ERROR 对应 Broken，FAIL 和 TIMEOUT 对应 Failed，BLOCKED 和 UNVERIFIED 对应 Skipped。离线用例以 pytest 断言为准。
+- 报告包含设备标识、网络参数和部分采集数据，请在本地保管。默认关闭自动附加终端输出，仅附加脱敏后的业务数据。
+
 ## 日常使用
 
 蓝牙专项默认等待连接响应 210 秒，可在 `gateway.yaml` 顶层设置 `ble_timeout_seconds`。B03～B05 需要多包历史。只有一包时，报告会显示本次同步校验结果，干预步骤标为条件不足。可设置 `sleep_lookback_seconds` 将 B03～B07 的起点向前延长指定秒数，默认只采集本轮。C01～C03 拒绝后检查回读与广播，C06 检查连续写入、最终值与实际广播 RSSI。
@@ -23,7 +38,7 @@ Windows 下双击项目根目录的 **网关测试.cmd**，输入数字后按回
     - {field: filter_rssi, op: "==", value: 90}
 ```
 
-修改参数的用例参考 [set.yaml](cases/config/set.yaml)，多步骤用例参考 [examples.yaml](cases/flows/examples.yaml)。菜单按模板和步骤分类。实机菜单只开放支持的操作，含升级步骤的多步骤流程仅保留在离线命令行中。首页选 5 查看实机收发记录，点击单条记录展开完整主题和脱敏报文。
+修改参数的用例参考 [set.yaml](cases/config/set.yaml)，多步骤用例参考 [examples.yaml](cases/flows/examples.yaml)。菜单按模板和步骤分类。实机菜单只开放支持的操作，含升级步骤的多步骤流程仅保留在离线命令行中。首页选 5 查看实机收发记录，在 Allure 指令步骤中展开完整主题和脱敏报文。
 
 ### 命令行（可选）
 
@@ -134,7 +149,7 @@ Windows 下双击项目根目录的 **网关测试.cmd**，输入数字后按回
 .\.venv\Scripts\python.exe -m pytest -c gateway/pytest.ini gateway/testcases/unit -v
 ```
 
-也可以在 gateway 目录执行 `..\.venv\Scripts\python.exe -m pytest -q`。请使用独立配置，根目录默认的 HTTP 测试不属于本套件。离线测试使用可控时钟和模拟客户端，样本来自协议示例改写，未使用实机抓包。单元测试报告写入 pytest 临时目录。
+也可以在 gateway 目录执行 `..\.venv\Scripts\python.exe -m pytest -q`。请使用独立配置，根目录默认的 HTTP 测试不属于本套件。离线测试使用可控时钟和模拟客户端，样本来自协议示例改写，未使用实机抓包。单元测试的 Allure 结果按运行批次保存在 gateway/reports/allure/。
 
 ## 显式启用实机 GET
 
@@ -190,7 +205,7 @@ final = session.wait_response(task)
 
 ## 查看报告与排查
 
-实机入口输出 `gateway/reports/<上海时间>/`。report.html 可离线打开，report.json 包含请求、任务、耗时（秒）、最终响应和差异，messages.jsonl 每行一条收到的消息。时间戳为 Unix 秒。账号、密码、令牌等敏感字段递归脱敏，无法解析的报文只记录分类、主题、长度等元数据。报告仍有设备地址和网络配置，请按内部测试资料保管。
+实机入口输出到 gateway/reports/ 下的对应场景目录。report.json 包含请求、任务、耗时（秒）、最终响应和差异，messages.jsonl 每行一条收到的消息。时间戳为 Unix 秒。账号、密码、令牌等敏感字段递归脱敏，无法解析的报文只记录分类、主题、长度等元数据。报告仍有设备地址和网络配置，请按内部测试资料保管。
 
 | 状态 | pytest | 排查建议 |
 | --- | --- | --- |
