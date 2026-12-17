@@ -1,7 +1,7 @@
-"""仅识别 fixtures/mqtt_samples/gateway_v16.json 的 sync 示例所示 E3 帧。
+"""识别协议样本及 SM02 实机上报的 E3 历史帧。
 
 1166200000 开始，116B40 / 116830 后的两字节从 0000 递增至 0016，
-116C50 后的 0017 对应 23 条数据。序号后的载荷保持不透明。
+116C50 后的 0017 对应 23 条数据。实机也有 116B41 / 116C51。载荷保持不透明。
 """
 
 from .connected_data_parser import parse_connected
@@ -16,8 +16,8 @@ def parse_history_frame(value):
         return "start", None
     if len(body) >= 10:
         number = int(body[6:10], 16)
-        if body[:6] in ("116b40", "116830"):
+        if body[:6] in ("116b40", "116b41", "116830"):
             return "data", number
-        if body[:6] == "116c50" and len(body) == 10:
+        if body[:6] in ("116c50", "116c51") and len(body) == 10:
             return "end", number
     raise ValueError("未识别或不完整的历史帧")

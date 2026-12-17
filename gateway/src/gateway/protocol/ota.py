@@ -6,11 +6,12 @@ from uuid import uuid4
 
 from bedband.protocol.mac_utils import normalize_mac
 
-from ..config_loader import ROOT
+from ..config_loader import ROOT, positive
 from ..yaml_cases import build_command, check_keys, read_yaml
 from ..yaml_runner import check_rule, validate_rules
 
 PERCENT = re.compile(r"(?:100|[1-9]?0)%")
+DEFAULT_REPEAT_QUIET_SECONDS = 60
 EXPECT = {"success", "rejected", "device_failure", "download_failure",
           "transfer_failure", "observe"}
 BAD_URL = "https://missing.invalid/not-found.bin"
@@ -88,6 +89,15 @@ def prepare(row, live_config=None):
                 raise ValueError("只能在重复场景复用第一条任务编号")
             variables["taskId"] = commands[0]["request"]["payload"]["taskId"]
         cmd = build_command(source["templates"][target], spec, variables)
+        if live and flow == "repeat" and index == 0:
+            cmd["repeat_quiet_seconds"] = positive(env.get("repeat_quiet_seconds", DEFAULT_REPEAT_QUIET_SECONDS),
+                                                   "ota.repeat_quiet_seconds")
+        if live and spec["expect"] in ("rejected", "device_failure"):
+            # 参数校验、找不到外设和实际刷写使用不同的观测时长。
+            limit = (positive(live_config.get("response_timeout_seconds", 10), "response_timeout_seconds")
+                     if spec["expect"] == "rejected" else
+                     positive(env.get("absent_timeout_seconds", 120), "ota.absent_timeout_seconds"))
+            cmd["timeout"] = min(cmd["timeout"], limit)
         req = cmd["request"]
         payload = req["payload"]
         devices = payload.get("device")
@@ -149,6 +159,22 @@ def percent(data, key):
     return int(value[:-1])
 
 
+def check_device(request, data, final=False):
+    target = data.get("target")
+    if target not in ("SM02", "SC02") or target != request.get("target"):
+        raise ValueError(f"target 不一致，期望 {request.get('target')}，收到 {target}")
+    if not final and "result" in data:
+        raise ValueError("progress 不应携带 result")
+    devices = request.get("device") or []
+    # 仅单设备下载进度允许省略外设 MAC。
+    if final or "transferPercent" in data or "mac" in data or "taskId" not in request or len(devices) != 1:
+        if not devices or normalize_mac(data.get("mac")) != normalize_mac(devices[0].get("mac")):
+            raise ValueError("mac 不一致")
+    download = percent(data, "downloadPercent")
+    if "transferPercent" in data and download != 100:
+        raise ValueError("下载未完成就出现传输进度")
+
+
 def inspect_messages(command, messages):
     """返回响应表示的实际结果。无可靠归属的响应由上层独立标记。"""
     payload = command["request"]["payload"]
@@ -159,8 +185,6 @@ def inspect_messages(command, messages):
             raise ValueError("msgType 非法或缺少最终 result 消息")
         if final and data.get("result") not in ("0", "1"):
             raise ValueError("最终 result 必须为字符串 0 或 1")
-        if not final and "result" in data:
-            raise ValueError("progress 不应携带 result")
         if "taskId" in payload and data.get("taskId") != payload["taskId"]:
             raise ValueError("taskId 不一致")
         if data.get("usbmac") != command["usbmac"]:
@@ -169,23 +193,15 @@ def inspect_messages(command, messages):
             if index or not final or data["result"] != "0":
                 raise ValueError("空 target 仅允许未启动的错误结果")
             return "rejected"
-        if data.get("target") not in ("SM02", "SC02") or data["target"] != payload.get("target"):
-            raise ValueError("target 不一致")
-        devices = payload.get("device")
-        if not devices or normalize_mac(data.get("mac")) != normalize_mac(devices[0].get("mac")):
-            raise ValueError("mac 不一致")
-        download = percent(data, "downloadPercent")
-        transfer = "transferPercent" in data
-        if transfer and download != 100:
-            raise ValueError("下载未完成就出现传输进度")
-        if not transfer and "transferPercent" in previous:
+        check_device(payload, data, final)
+        if "transferPercent" not in data and "transferPercent" in previous:
             raise ValueError("进入传输阶段后缺少 transferPercent")
         for field in ("downloadPercent", "transferPercent"):
             if field not in data:
                 continue
             value = percent(data, field)
             if final and data["result"] == "0" and field in previous and previous[field] != value:
-                raise ValueError(f"失败结果未保留最后的 {field}")
+                raise ValueError(f"失败结果未保留最后的 {field}（{previous[field]}% → {value}%）")
             previous[field] = value
     if not messages:
         raise ValueError("缺少 OTA 响应")
@@ -194,6 +210,22 @@ def inspect_messages(command, messages):
             raise ValueError("成功结果要求下载和传输同时达到 100%")
         return "success"
     return "transfer_failure" if "transferPercent" in previous else "download_failure"
+
+
+def wait_stage(task):
+    if task.final is not None:
+        return "等待 MQTT 发布确认"
+    if not task.responses:
+        return "尚未收到可关联的 OTA 响应"
+    last = task.responses[-1]["payload"]
+    if task.device_finals:
+        done = sum(v is not None for v in task.device_finals.values())
+        return f"组升级终报 {done}/{len(task.device_finals)}"
+    if "transferPercent" in last:
+        return f"传输 {last['transferPercent']}，等待最终 result"
+    if last.get("downloadPercent") == "100%":
+        return "下载 100%，尚无传输进度和最终 result"
+    return f"下载 {last.get('downloadPercent', '未知')}，等待后续响应"
 
 
 def evaluate(command, task):
@@ -221,9 +253,33 @@ def evaluate(command, task):
         return dict(status=status, devices=devices, outcome="group",
                     reason="；".join(failures) or task.reason,
                     business=next(iter(outcomes)) if len(outcomes) == 1 else "MIXED")
+    if task.status == "TIMEOUT" and task.final is None:
+        stage = wait_stage(task)
+        if command["expect"] == "rejected" and task.responses:
+            known = "taskId" in task.match
+            reason = "预期参数拒绝却收到进度" if known else "缺少 taskId，进度归属不确定"
+            return dict(status="FAIL" if known else "UNVERIFIED", business="UNKNOWN",
+                        reason=f"{reason}。{stage}。网关可能仍在升级，请勿重发")
+        return dict(status="TIMEOUT", business="UNKNOWN",
+                    reason=f"等待超时：{stage}。未自动重发，请核实网关状态")
     if task.status != "RECEIVED":
         return dict(status=task.status, reason=task.reason, business="UNKNOWN")
     expected = command["expect"]
+    if ("taskId" not in task.payload and task.final
+            and task.final.get("target") != ""):
+        return dict(status="UNVERIFIED", business="UNKNOWN",
+                    reason="缺少 taskId，无法确认终报归属。请核对设备状态，勿重复下发")
+    final = task.final
+    if (final.get("result") == "0" and final.get("target") == task.payload.get("target")
+            and final.get("target") in ("SM02", "SC02") and not final.get("mac")
+            and final.get("usbmac") == command["usbmac"] and final.get("taskId") == task.payload.get("taskId")):
+        # 无效域名在连接外设前就可能失败，只确认本次请求失败，不推断设备侧错误。
+        if (expected == "download_failure" and not command["assertions"] and task.payload.get("url") == BAD_URL
+                and len(task.responses) == 1 and not {"downloadPercent", "transferPercent"} & final.keys()):
+            return dict(status="PASS", business="FAILED", outcome="url_failure",
+                        reason="无效地址请求返回失败，网关未上报具体阶段")
+        return dict(status="UNVERIFIED", business="FAILED", missing_mac=True,
+                    reason="失败终报缺少外设 MAC，无法确认失败阶段")
     try:
         actual = inspect_messages(command, [e["payload"] for e in task.responses])
         for rule in command["assertions"]:

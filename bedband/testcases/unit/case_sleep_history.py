@@ -25,6 +25,13 @@ DATA_2 = "e3bf1168300002" + "00" * 186
 END = "e305116c500003"
 
 
+@pytest.mark.parametrize("count,expected", [("0001", "PASS"), ("0002", "FAIL")])
+def test_sm02_history_variant(count, expected):
+    from bedband.validators.sleep_history import validate_history
+    frames = [START, "e339116b410000" + "00" * 52, "e305116c51" + count]
+    assert validate_history([{"item": {"syncData": frames}}])["status"] == expected
+
+
 def offline_config(**options):
     c = load_config(EXAMPLE)
     sleep_only(c, **options)

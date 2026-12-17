@@ -93,6 +93,38 @@ def sync_row(mac, device):
                 responses=sum(len(e["responses"]) for e in events))
 
 
+def overview(result, active, rows, timing):
+    devices = result["devices"]
+    problems = [*result.get("failures", []), *result.get("interruptions", [])]
+    reasons = list(dict.fromkeys(
+        (str(p.get("mac") or "本轮") + " · " + str(p.get("reason", "未记录原因")))
+        for p in problems))
+    count = len(devices)
+    interrupted = timing.get("stop_reason") == "手动停止" or result.get("interruptions")
+    if rows:
+        received = sum(bool(r["sync"]["packets"]) for r in rows)
+        passed = sum(r["color"] == "good" for r in rows)
+        headline = f"{count} 台目标床带中，{received} 台收到同步数据，{passed} 台同步检查通过"
+    else:
+        passed = sum(all(d[k]["status"] == "PASS" for k in active) for d in devices.values()) if active else 0
+        headline = f"{count} 台目标床带中，{passed} 台通过已启用的设备检查"
+    if interrupted:
+        advice = "本轮监听有中断。先核对停止时间和网络状态，再完整采集一次，避免把未采集的数据当作设备丢包。"
+    elif result["status"] == "PASS":
+        advice = "本次已启用的检查通过。保留本轮记录，并核对目标设备和采集时间是否符合测试安排。"
+    elif rows and any(t.get("missing_count") or t.get("duplicates") for r in rows for t in r["sync"]["tasks"]):
+        advice = "在下方展开异常任务，按任务号检查缺失或重复的包序号，再用相同时间范围复测。"
+    elif rows and received < count:
+        advice = "先核对未收到数据的设备地址、同步请求和请求时间范围，再检查连接响应及设备是否有历史数据。"
+    elif rows:
+        advice = "展开未通过的任务，分别检查数据包顺序、结束标记和历史帧内容。收到数据不代表同步完整。"
+    elif "broadcast" in active:
+        advice = "核对设备地址及广播过滤条件，确认广播是否持续上报，并按用例完成在床、离床操作。"
+    else:
+        advice = "检查目标设备连接响应和实时数据上报，按设备核对异常记录。"
+    return headline, reasons[:3], advice
+
+
 def render_html(result):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True,
                       undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
@@ -112,6 +144,7 @@ def render_html(result):
     missing_transitions = sum("未观察到在床与离床切换" in d["broadcast"]["errors"]
                               for d in result["devices"].values())
     return env.get_template("report.html.j2").render(
+        overview=overview(result, active, rows, timing),
         result=result, title=title, timing=timing, active=active, rows=rows, passed=passed,
         no_sync_messages=no_sync_messages, missing_transitions=missing_transitions,
         max_packets=max_packets, device_count=len(result["devices"]),

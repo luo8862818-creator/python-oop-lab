@@ -3,7 +3,7 @@ from dataclasses import asdict
 from pathlib import Path
 from time import time
 
-from jinja2 import Environment
+from jinja2 import Environment, FileSystemLoader
 
 from bedband.report.html_report import stamp
 from bedband.time_utils import run_id_for
@@ -33,44 +33,35 @@ def snapshot(task):
     return record
 
 
-PAGE = """<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ r.case_id }} · 网关收发记录</title>
-<style>
-body{max-width:860px;margin:32px auto;padding:0 16px;color:#172d44;background:#f4f7fa;font:16px/1.6 system-ui}
-h1{font-size:21px;margin:6px 0}small,time{color:#506477;font-size:13px}
-article{background:white;border:1px solid #dbe5ec;border-radius:12px;margin:14px 0;padding:14px 18px}
-summary{cursor:pointer;overflow-wrap:anywhere;padding:7px 0}
-b{color:#165dac;margin-right:10px}.rx,.ok{color:#08745c}.warn{color:#a53816}
-pre{padding:12px;background:#f1f5f9;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
-time{float:right}code{overflow-wrap:anywhere}details+details{border-top:1px solid #edf1f5}
-</style>
-{% macro packet(direction, topic, payload, when, text) %}
-<details><summary><time>{{ stamp(when, True) }}</time>
-<b class="{{ 'rx' if direction == '收到' else '' }}">{{ direction }}</b>{{ text }}</summary>
-<code>{{ topic }}</code><pre>{{ pretty(payload) }}</pre></details>
-{% endmacro %}
-<small>{{ '实机' if r.get('mode') == 'LIVE' else '离线模拟' if r.get('mode') == 'OFFLINE' else '网关' }}
- · {{ r.run_id[:10] }} · {{ r.case_id }}</small>
-<h1>{{ r.get('name') or r.get('command') or '网关测试' }} ·
-<span class="{{ 'ok' if r.status == 'PASS' else 'warn' }}">{{ '通过' if r.status == 'PASS' else r.status }}</span></h1>
-{% if r.reason %}<p class="warn">{{ r.reason }}</p>{% endif %}
-{% if r.get('restore') == 'VERIFIED' %}<strong class="ok">已恢复原配置，GET 已确认</strong>
-{% elif r.get('restore') == 'FAILED' %}<strong class="warn">恢复未确认，请检查网关</strong>{% endif %}
-<p><small>点击发送或收到的记录，查看 MQTT 主题和完整报文（敏感字段已隐藏）。</small></p>
-{% for t, replies in groups %}
-<article>
-{{ packet('发送' if t.submitted else '未发出', t.topic, t.payload, t.started_at, describe(t.payload, t.topic, False)) }}
-{% for e in replies %}
-{{ packet('收到', e.topic, e.payload, e.received_at, describe(e.payload, e.topic, True)) }}
-{% else %}{% if t.submitted %}<p class="warn">未收到匹配回复</p>{% endif %}{% endfor %}
-{% if t.reason %}<small class="warn">{{ t.reason }}</small>{% endif %}
-</article>
-{% else %}<p>没有发出指令。</p>{% endfor %}
-{% if other %}<details><summary>其他收到的消息（{{ other|length }}）</summary>
-{% for e in other %}{{ packet('收到', e.topic, e.payload, e.received_at, e.kind) }}{% endfor %}</details>{% endif %}
-</html>"""
+def template(name):
+    return Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template(name)
+
+
+def ota_summary(event):
+    data = event["payload"] or {}
+    kind = event["kind"]
+    label = {"MATCHED": "收到", "POST_RESULT_PROGRESS": "终报后继续上报",
+             "POST_RESULT_AGAIN": "终报后再次收到结果", "DUPLICATE": "重复报文",
+             "AMBIGUOUS": "归属不明", "UNMATCHED": "其他任务", "LATE": "迟到",
+             "INVALID_FIELD": "关联字段异常", "RETAINED": "保留消息"}.get(kind, kind)
+    parts = [label, f"taskId={data.get('taskId') or '缺失'}"]
+    if data.get("mac"):
+        parts.append(str(data["mac"]))
+    if data.get("msgType") == "result":
+        parts.append(f"收到最终响应 result={data.get('result', '缺失')}")
+        parts.extend(f"{name} {data[key]}" for key, name in
+                     (("downloadPercent", "下载"), ("transferPercent", "传输")) if key in data)
+    elif "transferPercent" in data:
+        parts.append(f"固件传输 {data['transferPercent']}")
+        if data["transferPercent"] == "100%":
+            parts.append("传输完成，等待最终响应")
+    elif "downloadPercent" in data:
+        parts.append(f"固件下载 {data['downloadPercent']}")
+        if data["downloadPercent"] == "100%":
+            parts.append("仅下载完成，等待传输或终报")
+    else:
+        parts.append(str(data.get("msgType", "缺少 msgType")))
+    return " · ".join(parts)
 
 
 def describe(payload, topic, received):
@@ -95,6 +86,11 @@ def describe(payload, topic, received):
 
 
 def render_html(path, report, events):
+    if any("/OTA/" in t["topic"] for t in report["tasks"]) or report["case_id"].startswith("OTA-"):
+        from .ota_view import render
+        html = render(report, events, pretty, describe, template("ota.html"))
+        (path / "report.html").write_text(html, encoding="utf8")
+        return
     # 以内部任务编号关联，重复 taskId 和并发回包不能按先后顺序猜测归属。
     replies = {task["internal_id"]: [] for task in report["tasks"]}
     other = []
@@ -105,8 +101,13 @@ def render_html(path, report, events):
         else:
             other.append(event)
     groups = [(t, replies[t["internal_id"]]) for t in report["tasks"]]
-    html = Environment(autoescape=True).from_string(PAGE).render(
-        r=report, groups=groups, other=other, pretty=pretty, stamp=stamp, describe=describe)
+    from .overview import view
+    from .ota_view import LABELS
+    gateway = next((t["topic"].split("/")[-1] for t in report["tasks"]), None)
+    html = template("gateway.html").render(
+        r=report, groups=groups, other=other, pretty=pretty, stamp=stamp, describe=describe,
+        gateway=gateway, category="网关", status=LABELS.get(report["status"], report["status"]),
+        **view(report, events))
     (path / "report.html").write_text(html, encoding="utf8")
 
 

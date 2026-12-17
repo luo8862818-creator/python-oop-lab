@@ -1,5 +1,6 @@
 @echo off
 setlocal
+title Gateway Test - 29 cases
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
     echo Cannot find .venv\Scripts\python.exe

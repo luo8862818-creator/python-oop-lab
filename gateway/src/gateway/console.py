@@ -28,10 +28,16 @@ def detail(text):
 class Console:
     def __init__(self):
         self.last = {}
+        self.pair_wait = {}
 
     @staticmethod
-    def line(text):
-        emit(f"[{datetime.now(SHANGHAI):%H:%M:%S}] {text}")
+    def line(text, when=None):
+        dt = datetime.now(SHANGHAI) if when is None else datetime.fromtimestamp(when, SHANGHAI)
+        emit(f"[{dt.strftime('%H:%M:%S:%f')[:-3]}] {text}")
+
+    def ota_packet(self, packet):
+        from .report.report_generator import ota_summary
+        self.line(ota_summary(packet), packet["received_at"])
 
     def case(self, case_id, name, device, timeout):
         if compact():
@@ -40,6 +46,36 @@ class Console:
         emit(f"用例编号：{case_id}\n用例名称：{name}\n目标设备：{device}\n最大等待：{timeout} 秒")
 
     def __call__(self, event, *args):
+        if event == "pair_wait":
+            first, second, quiet = args
+            for t in (first, second):
+                self.pair_wait[t.internal_id] = quiet
+            return
+        if event == "ota_extra":
+            self.ota_packet(args[0])
+            return
+        if event == "waiting":
+            task, now = args
+            if "/CONNECT/" in task.topic:
+                self.line(f"{task.payload['data']['action']} 等待响应 {int(now-task.start)} 秒，"
+                          f"剩余约 {max(0, round(task.deadline-now))} 秒")
+            if "/OTA/" in task.topic:
+                from .protocol.ota import wait_stage
+                label = task.payload.get("taskId") or "无 taskId"
+                if task.internal_id in self.pair_wait:
+                    self.line(f"本地观察 · {str(label)[:8]} 尚缺独立终报，另一任务已返回。"
+                              f"两条任务连续 {self.pair_wait[task.internal_id]:g} 秒无新进度将停止等待。")
+                    return
+                self.line(f"本地等待 · {str(label)[:8]} 上次状态：{wait_stage(task)} · "
+                          f"已等 {int(now-task.start)} 秒，总时限剩余约 {max(0, round(task.deadline-now))} 秒")
+            return
+        if event == "submitted" and "/OTA/" in args[0].topic:
+            task = args[0]
+            self.line(f"发送 OTA · taskId={task.payload.get('taskId', '缺失')} · 单条最多等待 "
+                      f"{task.deadline-task.start:g} 秒，下载 100% 后仍需最终 result", task.started_at)
+        if event == "response" and "/OTA/" in args[0].topic:
+            self.ota_packet(args[0].responses[-1])
+            return
         if compact() and event != "lost":
             if event in ("submitted", "response"):
                 from .report.report_generator import describe, redact

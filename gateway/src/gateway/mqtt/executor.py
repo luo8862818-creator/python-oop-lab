@@ -32,6 +32,7 @@ class Executor:
         self.failure = ""
         self._pending = {}
         self._early = {}
+        self._next_notice = {}
         self._sub = None
         self.notify = notify or (lambda *args: None)
 
@@ -86,6 +87,16 @@ class Executor:
         event = dict(received_at=self.wall(), arrival=self.clock(), topic=msg.topic, payload=data, kind=kind,
                      size=len(msg.payload), retained=bool(msg.retain), dup=bool(msg.dup),
                      candidates=[t.internal_id for t in hits])
+        if msg.topic.startswith("VS/UPLINK/GE/OTA/RSP/") and kind != "MATCHED":
+            if kind == "DUPLICATE" and not msg.dup and not hits[0].device_finals:
+                # 终报后的进度和再次终报保留原始 taskId，不能重分配给另一条指令。
+                if data.get("msgType") == "progress":
+                    event["kind"] = "POST_RESULT_PROGRESS"
+                elif data.get("msgType") == "result" and any(
+                        e["kind"] == "POST_RESULT_PROGRESS" and e["candidates"] == event["candidates"]
+                        for e in self.events):
+                    event["kind"] = "POST_RESULT_AGAIN"
+            self.notify("ota_extra", event)
         self.events.append(event)
         LOG.info("MQTT 收到 %s，长度 %d 字节", kind, len(msg.payload))
         if kind == "AMBIGUOUS":
@@ -94,6 +105,8 @@ class Executor:
         elif kind == "MATCHED":
             task = hits[0]
             terminal = matches(data, task.final_match)
+            if msg.topic.startswith("VS/UPLINK/GE/CONNECT/SYNC/DATA/") and matches(data, {"connResult": 0}):
+                terminal = True  # 连接失败不会再有 isEnd 尾包
             if task.device_finals:
                 if data.get("target") == "" and terminal:
                     # 整条指令被拒绝，没有任何一个设备启动。
@@ -134,6 +147,9 @@ class Executor:
                 task.finish("ERROR", "MQTT 发布确认超时", now)
             elif task.final is None and now >= task.deadline:
                 task.finish("TIMEOUT", "业务响应超时", now)
+            elif now >= self._next_notice.get(task.internal_id, task.start + 15):
+                self._next_notice[task.internal_id] = now + 15
+                self.notify("waiting", task, now)
 
     def _pump(self, until, deadline=None, stage=""):
         while not until() and not self.failure:

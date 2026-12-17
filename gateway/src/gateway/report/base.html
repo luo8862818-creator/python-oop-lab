@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{r.case_id}} · {{status}} · {{category}}测试报告</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#192b41;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1024px;margin:0 auto;padding:28px 22px 50px}header,.top,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header,small,footer{font-size:13px;color:#53667b}header b{color:#164b98;letter-spacing:.4px}
+h1{font-size:25px;margin:12px 0 18px;line-height:1.4}h2{font-size:19px;margin:0}p{margin:6px 0}
+section{background:white;border:1px solid #dce4ee;border-radius:14px;margin:14px 0;overflow:hidden}
+.verdict{padding:20px 24px 18px;border-left:5px solid #d99218}.PASS{border-color:#168066}.FAIL,.ERROR{border-color:#c3493a}
+.tag{color:#885000;background:#ffedc8;border-radius:6px;font-weight:600;font-size:14px;padding:3px 10px;white-space:nowrap}
+.PASS .tag{color:#006647;background:#dcf7ed}.FAIL .tag,.ERROR .tag{color:#ad3022;background:#ffe5e2}
+.top{justify-content:flex-start}.next{border-top:1px solid #e4eaf0;padding-top:10px;margin-top:12px;color:#435970}
+.next b{color:#1759a6;margin-right:12px}.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;border-bottom:1px solid #e4eaf0;padding:13px 0}
+.facts div{text-align:center;border-right:1px solid #e4eaf0}.facts div:last-child{border:none}.facts strong{display:block;font-size:21px;line-height:1.3;font-variant-numeric:tabular-nums}
+dl{display:grid;grid-template-columns:70px minmax(0,1fr) 70px minmax(0,1fr);gap:5px 8px;padding:0 22px;font-size:13px}
+dt{color:#597089}dd{margin:0;overflow-wrap:anywhere}dd:last-child{grid-column:2/-1}
+.row{padding:15px 20px}summary{cursor:pointer;list-style:none;display:grid;align-items:center;grid-template-columns:115px 95px minmax(0,1fr) auto 16px;gap:10px;border-top:1px solid #e8edf3;padding:10px 20px}
+summary:hover,details[open] summary{background:#f4f8ff}summary::-webkit-details-marker{display:none}summary:after{content:"+";color:#5f7592;font:18px monospace}details[open] summary:after{content:"−"}
+time,code,pre{font:13px/1.6 Consolas,monospace;overflow-wrap:anywhere}time{color:#465c74}
+summary span{overflow-wrap:anywhere}summary em{font:13px "Microsoft YaHei",sans-serif;color:#96560a}
+.send{background:#eff6ff;color:#1757a5;font-weight:600}.bad{background:#fff3f0;color:#b33423;font-weight:600}.good{color:#057453}
+pre{white-space:pre-wrap;background:#122339;color:#deebfb;margin:0;padding:15px 20px}
+footer{margin-top:16px}a{color:#1759a6}summary small{font-weight:400}
+@media(max-width:720px){main{padding:15px 10px}h1{font-size:20px}.verdict,.row{padding:14px}
+dl{grid-template-columns:65px minmax(0,1fr);padding:0 14px}summary{grid-template-columns:1fr 1fr 16px;gap:4px;padding:10px 14px}
+summary span{grid-column:1/3}summary:after{grid-row:1;grid-column:3}summary em{grid-column:1/3}
+.facts strong{font-size:16px}small{font-size:12px}.top h2{font-size:17px}}
+@media print{body{background:white}main{padding:0}details{break-inside:avoid}footer{display:none}}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}th,td{border-top:1px solid #e5ebf3;text-align:left;padding:9px 18px;white-space:nowrap}th{background:#f4f7fb;color:#465b72;font-weight:500}td:last-child{white-space:normal;overflow-wrap:anywhere;min-width:95px}
+details.raw>summary{display:flex;justify-content:space-between}summary b{font-size:13px;color:#255484}summary span{font-weight:400}footer span{overflow-wrap:anywhere}.verdict p{overflow-wrap:anywhere}
+</style>
+<main>
+<header><b>{{category}}测试报告　/　{{r.case_id}}</b><span>{{'实机测试' if r.mode=='LIVE' else '离线模拟' if r.mode=='OFFLINE' else '测试记录'}}　·　{{r.run_id[:10]}}　·　北京时间</span></header>
+<h1>{{r.name or r.command or category + '测试'}}</h1>
+<section class="verdict {{r.status}}">
+<div class="top"><span class="tag">{{status}}</span><h2>{{title}}</h2></div>
+<p>{{why}}</p><div class="next"><b>建议下一步</b>{{advice}}</div>
+</section>
+{% block evidence %}{% endblock %}
+{% if r.observations %}<section><details><summary style="display:flex;justify-content:space-between">专项检查明细</summary><pre>{{pretty(r.observations)}}</pre></details></section>{% endif %}
+<footer><span>脚本状态　{{r.status}}　·　{{r.reason or '已完成'}}</span>
+<span><a href="report.json">完整测试记录</a>　<a href="messages.jsonl">接收流水</a></span></footer>
+</main></html>

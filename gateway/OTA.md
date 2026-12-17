@@ -9,7 +9,25 @@
 .\.venv\Scripts\python.exe -X utf8 -m pytest -c gateway/pytest.ini gateway/testcases/unit/case_ota.py gateway/testcases/unit/case_ota_protocol.py -v -rs
 ```
 
-打开 [场景 YAML](cases/ota/scenarios.yaml) 和 [模板](config/ota.yaml)。设备与地址的 offline 段只在内存模拟时使用。每个场景独立建立会话，同场景的多条指令复用连接。默认每条指令实机等待 600 秒，离线最多 3 秒。模拟耗时不能用来验收设备性能。
+打开 [场景 YAML](cases/ota/scenarios.yaml) 和 [模板](config/ota.yaml)。设备与地址的 offline 段只在内存模拟时使用。每个场景独立建立会话，同场景的多条指令复用连接。离线最多等待 3 秒。模拟耗时不能用来验收设备性能。
+
+### 下载到 100% 后怎么办
+
+**重复升级 O01 / OTA-005** 同时跟踪两个不同的 taskId。终端和 HTML 时间线显示本机收到报文的北京时间，精确到毫秒。与 MQTTX 对比时先核对 taskId 和进度；两个客户端的收包时间可能略有差异。“本地观察”是脚本提示，不是网关回包。
+
+一条任务先返回 result，另一条没有独立终报时，默认连续 60 秒无新进度才结束观察（本机 `ota.repeat_quiet_seconds`），仍受单条任务总时限约束。两条任务的有效新进度都会重新计时。实机传输时若 target 变为 GE，任务号、网关和外设 MAC 一致的进度也会续时，型号异常仍在报告中标出。重复百分比不续时。
+
+若同一任务在终报后继续上报进度并再次返回型号和地址匹配的 result，结束观察并记录 UNVERIFIED。不会把该结果分给另一任务，也不会自动重发。脚本结束观察时设备可能还在升级，请先核实实际版本和连接状态。
+
+下载完成后仍需等待外设传输和最终 result。等待中每 15 秒显示阶段与剩余时间。以下为脚本单条观测上限，不代表固件性能要求。两个菜单共用相同设置。
+
+|场景|当前上限|设置|
+|---|---|---|
+|OTA-002、003、003-ID、专项 O10 的参数拒绝|10 秒|本机 response_timeout_seconds|
+|OTA-001、009 和 O03a/b 的不存在设备步骤|120 秒|本机 ota.absent_timeout_seconds|
+|正常升级及其他长任务|600 秒|模板 timeout|
+
+缺 taskId 的回包不能证明是哪条指令的结果。异常参数却出现下载进度时要先核查设备版本与网关日志。等待结束、关闭窗口或 Ctrl+C 都不能取消网关端已经启动的任务。单设备下载阶段可按 taskId、usbmac、target 关联未带 mac 的进度；最终成功仍要求外设地址和完整进度。
 
 | 用例 | 最多下发次数 | 行为与验收 |
 | --- | ---: | --- |

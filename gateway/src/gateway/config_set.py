@@ -130,6 +130,13 @@ class ConfigSet:
             data = self.session.wait_response(task)
             step["output"] = data
             if task.status != "RECEIVED":
+                if label == "SET" and task.status == "TIMEOUT" and "action" in self.delete:
+                    for event in self.session.records((0, 0)).events:
+                        payload = event["payload"] or {}
+                        if (event["arrival"] >= task.start and event["topic"] == task.response_topic
+                                and not event["retained"] and not event["dup"] and not payload.get("taskId")
+                                and payload.get("usbmac") == self.mac and equal(payload.get("result"), 0)):
+                            raise CheckFailed("收到无 taskId 的失败响应，无法确认归属", "UNVERIFIED")
                 raise CheckFailed(task.reason, task.status)
             if request["payload"].get("action") == "get":
                 result = evaluate(task)
@@ -167,7 +174,7 @@ class ConfigSet:
         self.before = self.read("原始 GET")
         for key in self.patch:
             value = self.before.get(key)
-            valid = (type(value) is int and value > 0 if key == "env_report_interval"
+            valid = (type(value) is int and value > 0 if key in ("env_report_interval", "scan_report_time")
                      else valid_original(key, value))
             if not valid:
                 raise CheckFailed(f"{key} 缺失或原值无法安全恢复，未下发 SET", "BLOCKED")
@@ -186,12 +193,21 @@ class ConfigSet:
     def test(self):
         cmd = self.command("set", self.patch, self.delete)
         self.snapshot()
-        response = self.exchange("SET", cmd)
-        self.report["business"] = "SUCCESS" if response["result"] else "FAILED"
+        try:
+            response = self.exchange("SET", cmd)
+        except CheckFailed as exc:
+            if exc.status != "UNVERIFIED" or "action" not in self.delete:
+                raise
+            response = None
         after = self.read("SET 后 GET")
         changed = differences(self.before, after)
         self.report["changed"] = changed
         self.report["readback"] = {k: after.get(k) for k in self.patch}
+        if response is None:
+            if changed:
+                raise CheckFailed("无可靠响应且配置发生变化：" + "、".join(changed))
+            raise CheckFailed("收到无 taskId 的失败响应，回读未变，无法确认归属", "UNVERIFIED")
+        self.report["business"] = "SUCCESS" if response["result"] else "FAILED"
         self.dirty = bool(changed) or bool(response["result"] and self.original)
         expected = self.row["expect"]
         if expected != "observe":
@@ -207,8 +223,11 @@ class ConfigSet:
         failed = [c["field"] for c in self.report["checks"] if not c["passed"]]
         if failed:
             raise CheckFailed("校验失败：" + "、".join(failed))
-        if expected == "observe" or "taskId" in self.delete:
-            raise CheckFailed("缺少可靠任务关联或协议未约定部分写入行为", "UNVERIFIED")
+        if "taskId" in self.delete:
+            raise CheckFailed("请求缺少 taskId，不能唯一关联响应", "UNVERIFIED")
+        if expected == "observe":
+            reason = "仅部分写入：" + "、".join(changed) if 0 < len(changed) < len(self.patch) else "混合写入策略待确认"
+            raise CheckFailed(reason, "UNVERIFIED")
         self.report["status"] = "PASS"
 
     def restore(self):

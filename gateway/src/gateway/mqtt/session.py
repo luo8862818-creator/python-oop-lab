@@ -168,6 +168,77 @@ class MqttSession:
                                    or task.status in ("TIMEOUT", "ERROR"), timeout)
             return received()
 
+    def wait_repeat_pair(self, mark, first, second, quiet_seconds):
+        """同一外设不同任务号。首个终报后观察两条消息流，不能用一条终报完成两次任务。"""
+        from bedband.protocol.mac_utils import normalize_mac
+        from ..protocol.ota import percent
+
+        with self._changed:
+            for task in (first, second):
+                self._check_task(task)
+            cursor = mark[1]
+            last = None
+            resumed = set()
+            highest = {}
+            announced = False
+            while not self._stop.is_set():
+                waiting = [t for t in (first, second) if t.status == "WAITING" and t.final is None]
+                if not waiting:
+                    return
+                for event in self.engine.events[cursor:]:
+                    cursor += 1
+                    if event["dup"] or event["retained"]:
+                        continue
+                    owner = next((t for t in (first, second)
+                                  if event["candidates"] == [t.internal_id]), None)
+                    if owner is None:
+                        continue
+                    data = event["payload"]
+                    kind = event["kind"]
+                    if kind == "MATCHED" and data.get("msgType") == "result":
+                        last = event["arrival"]
+                        if owner.final is not None and not announced:
+                            self.engine.notify("pair_wait", first, second, quiet_seconds)
+                            announced = True
+                    elif kind in ("MATCHED", "POST_RESULT_PROGRESS", "POST_RESULT_AGAIN"):
+                        # 实机传输时可能上报 GE。仅用于观察同一外设的活动，不放宽终报校验。
+                        target = owner.payload["target"]
+                        if data.get("target") not in (target, "GE"):
+                            continue
+                        try:
+                            if "mac" in data or "transferPercent" in data or kind != "MATCHED" or data["target"] == "GE":
+                                if normalize_mac(data.get("mac")) != normalize_mac(owner.payload["device"][0]["mac"]):
+                                    continue
+                            if data.get("msgType") == "progress":
+                                field = "transferPercent" if "transferPercent" in data else "downloadPercent"
+                                value = percent(data, field)
+                                key = (owner.internal_id, kind, field)
+                                if value <= highest.get(key, -1):
+                                    continue
+                                highest[key] = value
+                                last = event["arrival"]
+                                if kind == "POST_RESULT_PROGRESS":
+                                    resumed.add(owner.internal_id)
+                        except (ValueError, KeyError, IndexError):
+                            continue
+                        if (kind == "POST_RESULT_AGAIN" and data["target"] == target
+                                and owner.internal_id in resumed and data.get("result") in ("0", "1")):
+                            reason = (f"任务 {owner.payload['taskId'][:8]} 在终报后继续上报进度并再次返回"
+                                      f" result={data['result']}，另一任务未收到独立终报，无法确认归属")
+                            for t in waiting:
+                                t.finish("UNVERIFIED", reason, self.engine.clock())
+                            return reason
+                delay = None
+                if last is not None and (first.final or second.final):
+                    delay = last + quiet_seconds - self.engine.clock()
+                    if delay <= 0:
+                        reason = (f"仅一条任务收到终报，连续 {quiet_seconds:g} 秒无新进度，脚本停止监听。"
+                                  "另一条任务未收到独立终报，设备是否仍在升级需现场核实")
+                        for t in waiting:
+                            t.finish("UNVERIFIED", reason, self.engine.clock())
+                        return reason
+                self._changed.wait(delay)
+
     def records(self, mark):
         with self._changed:
             tasks, events = mark

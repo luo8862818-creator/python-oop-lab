@@ -8,7 +8,8 @@ from .config_loader import DEFAULT, ROOT, load_config
 from .console import emit
 
 HOME = ["实机查询网关配置（只读）", "实机修改 RSSI，回读并恢复原值",
-        "更多实机操作", "打开最新实机报告", "查看历史实机报告", "编辑本机配置"]
+        "更多实机操作", "打开最新实机报告", "查看历史实机报告", "编辑本机配置",
+        "专项测试 29 项（OTA / 配置 / 蓝牙睡眠 / 本地预检）"]
 GROUPS = {"查询配置": "GET", "修改配置": "SET", "验证配置生效与重启": "EFFECT",
           "连接或断开外设": "CONNECT", "多步骤查询": "FLOW", "OTA 固件升级": "OTA"}
 
@@ -169,7 +170,10 @@ def run():
             index = choose("USB 蓝牙网关 · 实机", HOME, "退出")
             if index is None:
                 return 0
-            if index in (3, 4):
+            if index == 6:
+                from .special import menu
+                menu(choose)
+            elif index in (3, 4):
                 show_reports(latest=index == 3)
             elif index == 5:
                 if not DEFAULT.exists():

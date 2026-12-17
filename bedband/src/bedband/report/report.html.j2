@@ -96,6 +96,11 @@ section.tasks{break-inside:auto}.scroll{overflow:visible}td,th{padding:8px 6px;w
     <div><small>结束方式</small>{{ timing.stop_reason or '未记录' }}</div>
   </div>
 </header>
+<section>
+  <div class="head"><h2>{{ overview[0] }}</h2></div>
+  {% for issue in overview[1] %}<p class="issue">{{ issue }}</p>{% endfor %}
+  <p class="note"><b>建议下一步　</b>{{ overview[2] }}</p>
+</section>
 {% if timing.stop_reason == '手动停止' %}
 <section class="alert">
   <div class="head"><h2>监听已提前停止</h2></div>

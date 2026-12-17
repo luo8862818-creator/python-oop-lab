@@ -37,6 +37,7 @@ class Device:
         else:
             self.writes += 1
             bounds = {"filter_rssi": (0, 100), "env_report_enable": (0, 1),
+                      "scan_report_time": (1, float("inf")),
                       "env_report_interval": (1, float("inf")),
                       "net_log_level": (0, 3), "net_log_enable": (0, 1),
                       "scan_after_conn_enable": (0, 1), "scan_duty_after_conn": (1, 50)}
@@ -201,3 +202,23 @@ def test_same_value_is_not_a_proven_change(client, sample, settings):
     finally:
         session.close()
     assert result["status"] == "UNVERIFIED" and device.writes == 0
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_missing_action_short_reply(client, sample, settings, changed):
+    dev = Device(client, sample)
+    def reply(req):
+        if "action" in req:
+            return dev.reply(req)
+        if changed:
+            dev.state["filter_rssi"] = req["filter_rssi"]
+        client.receive(dict(usbmac=MAC, result=0), "VS/UPLINK/GE/CONFIG/RSP/" + MAC)
+    client.reply = reply
+    session = MqttSession(settings, factory=lambda _: client)
+    try:
+        result = ConfigSet(session, ROWS["SET-012"], MAC, .25).run()
+    finally:
+        session.close()
+    assert result["status"] == ("FAIL" if changed else "UNVERIFIED")
+    assert result["readback"]["filter_rssi"] == (75 if changed else 90)
+    assert dev.state["filter_rssi"] == 90 and result["restore"] == "VERIFIED"

@@ -1,12 +1,30 @@
 """单个 OTA 场景。自动重连不会重新进入 publish。"""
 from time import monotonic
 
-from .console import detail
+from .console import detail, emit
 from .mqtt.executor import TransportError
-from .protocol.ota import evaluate
+from .protocol.ota import DEFAULT_REPEAT_QUIET_SECONDS, check_device, evaluate
 
 
-def run_ota(session, row, commands, *, intervention=None):
+def trigger(session, task, field, value):
+    hit = session.wait_progress(task, field, value, task.deadline - task.start, where={"msgType": "progress"})
+    if not hit or task.status != "WAITING" or task.final is not None:
+        if task.status in ("TIMEOUT", "ERROR"):
+            return dict(status=task.status, reason=task.reason)
+        return dict(status="UNVERIFIED", reason=f"未在任务结束前命中 {field}={value}，未追加操作")
+    try:
+        if any(hit.get(k) != task.payload[k] for k in ("taskId", "usbmac")):
+            raise ValueError("任务号或网关不一致")
+        check_device(task.payload, hit)
+    except ValueError as exc:
+        reason = f"触发报文异常：{exc}，未追加操作"
+        emit(reason + "。继续监听原任务，等待终报。")
+        final = session.wait_response(task)
+        end = f"原任务终报 result={final.get('result')}" if final else task.reason
+        return dict(status="FAIL", reason=f"{reason}。{end}")
+
+
+def run_ota(session, row, commands, *, intervention=None, confirm=None):
     flow = row.get("flow", "sequence")
     results = []
     tasks = []
@@ -20,6 +38,8 @@ def run_ota(session, row, commands, *, intervention=None):
                     attempts=results, checks=checks, elapsed=monotonic() - start)
 
     def publish(cmd):
+        if cmd["expect"] == "rejected":
+            emit(f"参数异常测试，第 {len(tasks)+1} 条，预期直接拒绝。若出现进度，请先核实设备状态。")
         task = session.publish(**cmd["request"], match=cmd["match"], timeout=cmd["timeout"],
                                response_macs=cmd.get("response_macs", ()),
                                final_match={"msgType": "result"})
@@ -30,17 +50,27 @@ def run_ota(session, row, commands, *, intervention=None):
         task = tasks[index]
         session.wait_response(task)
         result = evaluate(commands[index], task)
+        if task.status == "TIMEOUT" and not task.responses and commands[index]["expect"] == "rejected":
+            # 不放宽匹配条件。只提示本次发送后、相同网关的无编号错误报文。
+            for event in session.records((0, 0)).events:
+                data = event["payload"] or {}
+                if (event["arrival"] >= task.start and event["topic"] == task.response_topic
+                        and not event["retained"] and data.get("usbmac") == commands[index]["usbmac"]
+                        and not data.get("taskId") and data.get("msgType") == "result"
+                        and data.get("result") == "0"):
+                    result.update(status="UNVERIFIED", outcome="unattributed",
+                                  reason="收到缺少 taskId 的失败终报，无法确认归属")
+                    break
         result.update(internal_id=task.internal_id, expected=commands[index]["expect"])
         results.append(result)
         if result["status"] == "PASS":
             fields = ["taskId", "usbmac", "target", "msgType", "result"]
-            if result["outcome"] != "rejected":
+            if result["outcome"] not in ("rejected", "url_failure"):
                 fields.extend(["mac", "downloadPercent"])
             if "transferPercent" in task.final or task.device_finals:
                 fields.append("transferPercent")
             for field in fields:
                 checks.append(dict(field=f"#{index + 1} {field}", op="符合预期", passed=True))
-                detail(f"✓ {field} 符合预期")
         detail(f"第 {index + 1} 条指令 · {result['status']} {result['reason']}")
         return result
 
@@ -52,14 +82,9 @@ def run_ota(session, row, commands, *, intervention=None):
             return finish("BLOCKED", "缺少人工干预入口")
         if flow in ("repeat", "interrupt"):
             first = publish(commands[0])
-            progress = session.wait_progress(first, "transferPercent", row["trigger"],
-                                             commands[0]["timeout"], where={"msgType": "progress"})
-            if progress is None:
-                if first.status in ("ERROR", "TIMEOUT"):
-                    return finish(first.status, first.reason)
-                return finish("UNVERIFIED", "未观察到指定传输进度，未追加下发")
-            if first.status != "WAITING" or first.final is not None:
-                return finish("UNVERIFIED", "触发前首条任务已结束，未追加下发")
+            stop = trigger(session, first, "transferPercent", row["trigger"])
+            if stop:
+                return finish(**stop)
             if flow == "interrupt":
                 if not intervention("interrupt"):
                     return finish("BLOCKED", "未确认传输中断")
@@ -81,6 +106,10 @@ def run_ota(session, row, commands, *, intervention=None):
                         return finish("ERROR", "重复指令的 MQTT 发布未得到确认")
                     if not seen:
                         return finish("TIMEOUT", "重复下发后未观察到候选最终结果")
+                else:
+                    quiet = commands[0].get("repeat_quiet_seconds", DEFAULT_REPEAT_QUIET_SECONDS)
+                    emit(f"并行观察两条任务。收到一条终报后，连续 {quiet:g} 秒无新进度将结束观察。")
+                    session.wait_repeat_pair(mark, first, second, quiet)
                 collect(0)
                 collect(1)
         elif flow == "parallel":
@@ -94,8 +123,19 @@ def run_ota(session, row, commands, *, intervention=None):
             for i, cmd in enumerate(commands):
                 publish(cmd)
                 result = collect(i)
-                if result["status"] != "PASS":
+                if result["status"] == "PASS":
+                    continue
+                if not confirm or i + 1 == len(commands):
                     break
+                if result.get("outcome") == "unattributed":
+                    prompt = "已查日志确认本条被拒绝、无升级在途，继续下一项缺字段测试"
+                elif result.get("missing_mac") and cmd["expect"] == "device_failure":
+                    prompt = "已查日志确认上一条下载完成且因找不到外设失败，允许开始真实升级"
+                else:
+                    break
+                if not confirm(prompt):
+                    break
+                result["confirmed"] = True
     except TransportError as exc:
         return finish("ERROR", str(exc))
     for status in ("ERROR", "TIMEOUT", "FAIL", "UNVERIFIED"):

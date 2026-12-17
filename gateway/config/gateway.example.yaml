@@ -1,6 +1,6 @@
 gateway:
   usbmac: "4851FFFFFF01"  # 替换为测试网关
-  mac: ""  # 仅 CONNECT 使用，填写测试外设 MAC
+  mac: ""  # CONNECT 及睡眠专项的 SM02 A
 
 mqtt:
   host: "${MQTT_HOST}"
@@ -15,6 +15,8 @@ mqtt:
   publish_timeout_seconds: 10
 
 response_timeout_seconds: 10
+ble_timeout_seconds: 210  # 蓝牙专项，找不到外设的失败响应实测约 180 秒
+sleep_lookback_seconds: 0  # B03～B07，按需增加本轮计时前的历史秒数
 
 # RSSI 实机观测需要两台持续广播且符合当前掩码的设备。
 effects:
@@ -23,9 +25,12 @@ effects:
 
 # 仅显式实机 OTA 使用。按选定用例填写，空值不允许升级。
 ota:
-  absent_mac: ""  # OTA-001/009 使用，须确认测试环境内不存在
+  repeat_quiet_seconds: 60  # O01 / OTA-005 一条终报后，两条任务均无新进度的观察时长
+  absent_timeout_seconds: 120  # 仅等待不存在设备的失败终报；参数错误用 response_timeout_seconds
+  absent_mac: ""  # OTA-001/009、O03a/O03b/B02 使用，须确认测试环境内不存在
   SM02:
     mac: ""
+    second_mac: ""  # O02/B06/B07 的 SM02 B，升级共用 A 的 url
     url: ""
   SC02:
     mac: ""
