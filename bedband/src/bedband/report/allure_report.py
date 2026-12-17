@@ -95,9 +95,10 @@ def serve(directory):
     if not any(directory.glob("*-result.json")):
         print(f"未找到 Allure 测试结果 {directory}")
         return False
-    cli = shutil.which("allure")
+    local = Path(__file__).resolve().parents[4] / "gateway/.deps/tools/node_modules/.bin/allure.cmd"
+    cli = str(local) if local.is_file() else shutil.which("allure")
     if not cli:
-        print(f'请安装 Allure 2 CLI 并加入 PATH，然后运行 allure serve --host 127.0.0.1 "{directory}"')
+        print("请在仓库根目录运行 npm.cmd install --prefix gateway/.deps/tools --ignore-scripts allure-commandline@2")
         return False
     print("正在打开本地 Allure 报告，按 Ctrl+C 停止查看。")
     try:
